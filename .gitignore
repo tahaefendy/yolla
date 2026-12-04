@@ -1,0 +1,46 @@
+node_modules/
+.next/
+data/
+.env
+.env.*
+!.env.example
+next-env.d.ts
+*.tsbuildinfo
+
+# Anahtar ve sertifikalar
+*.key
+*.pem
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.crt
+*.cer
+*.mobileprovision
+
+# Kimlik bilgileri
+credentials.json
+*credentials*.json
+*service-account*.json
+*serviceAccount*.json
+google-services.json
+GoogleService-Info.plist
+.npmrc
+
+# Müşteri verisi, yedek ve dökümler
+backups/
+uploads/
+*.dump
+*.sql.gz
+*.sqlite
+*.sqlite3
+*.db
+*.csv
+*.xlsx
+
+# Yerel Claude ayarları
+.claude/settings.local.json
+
+# Mobil derleme çıktıları
+.expo/

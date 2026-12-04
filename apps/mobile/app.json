@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "Yolla",
+    "slug": "yolla",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "plugins": [
+      "expo-secure-store",
+      "expo-status-bar",
+      "expo-notifications",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Gönderi fotoğrafı seçmek için galerinize erişilir.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ]
+    ]
+  }
+}

@@ -1,0 +1,66 @@
+# Tek sunucu kurulumu. Ayarlar deploy/.env dosyasından okunur (bkz. deploy/env.example).
+name: yolla
+services:
+  db:
+    image: postgis/postgis:17-3.5
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: yolla
+      POSTGRES_USER: yolla
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?gerekli}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U yolla -d yolla"]
+      interval: 5s
+      retries: 20
+
+  api:
+    build: { context: .., dockerfile: deploy/api.Dockerfile }
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DEV_MODE: "false"
+      REAL_SHIPMENTS: ${REAL_SHIPMENTS:-false}
+      DATABASE_URL: postgres://yolla:${POSTGRES_PASSWORD}@db:5432/yolla
+      UPLOAD_DIR: /data/uploads
+      DATA_KEY: ${DATA_KEY:?gerekli}
+      SMTP_URL: ${SMTP_URL:?gerekli}
+      MAIL_FROM: ${MAIL_FROM:?gerekli}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      OSRM_URL: ${OSRM_URL:-}
+      EXPO_PUSH: ${EXPO_PUSH:-false}
+      TRUST_PROXY: "true"
+      HOST: 0.0.0.0
+    volumes:
+      - uploads:/data/uploads
+
+  web:
+    build: { context: .., dockerfile: deploy/web.Dockerfile }
+    restart: unless-stopped
+
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [api, web]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?gerekli}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+
+  # Yol verisi hazırlandıktan sonra: docker compose --profile osrm up -d (bkz. deploy/README.md)
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend:latest
+    profiles: [osrm]
+    restart: unless-stopped
+    command: osrm-routed --algorithm mld /data/turkey-latest.osrm
+    volumes:
+      - ./osrm:/data:ro
+
+volumes:
+  db:
+  uploads:
+  caddy:

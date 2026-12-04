@@ -1,0 +1,347 @@
+/**
+ * PostgreSQL kalıcılığı. Veri açılışta belleğe okunur; her kayıtta yalnızca
+ * değişen satırlar tek işlemde yazılır. Bu yüzden aynı veritabanına TEK API
+ * süreci bağlanmalıdır (tek VPS hedefi). Birden çok süreç gerekirse bu katman
+ * sorgu tabanlı bir depoyla değiştirilmelidir.
+ */
+import { readFile } from 'node:fs/promises';
+import type { Data, Offer, Store } from './store.ts';
+
+export interface Queryable {
+  query(text: string, params?: unknown[]): Promise<{ rows: any[] }>;
+}
+
+export interface Sql extends Queryable {
+  transaction(work: (q: Queryable) => Promise<void>): Promise<void>;
+  /** Parametresiz, birden çok deyimli betik çalıştırır. */
+  script(text: string): Promise<void>;
+}
+
+type Row = Record<string, unknown>;
+interface Table {
+  name: string;
+  keys: string[];
+  rows(d: Data): Row[];
+}
+
+const time = (ms: number | undefined) => (ms === undefined ? null : new Date(ms).toISOString());
+const json = (v: unknown) => JSON.stringify(v);
+
+/** Sıra yabancı anahtarlara göredir: yazma baştan, silme sondan. */
+const TABLES: Table[] = [
+  {
+    name: 'users',
+    keys: ['id'],
+    rows: (d) =>
+      d.users.map((u) => ({
+        id: u.id,
+        email: u.email,
+        name: u.name,
+        phone: u.phone,
+        roles: [...u.roles],
+        password_hash: u.passwordHash,
+        verified: u.verified,
+        suspended: Boolean(u.suspended),
+        deleted_at: u.deletedAt ?? null,
+        identity: u.identity ? json(u.identity) : null,
+        push_tokens: [...(u.pushTokens ?? [])],
+        code_hash: u.code?.hash ?? null,
+        code_expires: time(u.code?.expiresAt),
+        code_attempts: u.code?.attempts ?? null,
+        reset_hash: u.reset?.hash ?? null,
+        reset_expires: time(u.reset?.expiresAt),
+        reset_attempts: u.reset?.attempts ?? null,
+      })),
+  },
+  {
+    name: 'sessions',
+    keys: ['token_hash'],
+    rows: (d) => d.sessions.map((s) => ({ token_hash: s.tokenHash, user_id: s.userId, expires_at: time(s.expiresAt) })),
+  },
+  {
+    name: 'trips',
+    keys: ['id'],
+    rows: (d) =>
+      d.trips.map((t) => ({
+        id: t.id,
+        driver_id: t.driverId,
+        origin: json(t.origin),
+        destination: json(t.destination),
+        stops: json(t.stops),
+        depart_at: t.departAt,
+        capacity_kg: t.capacityKg,
+        capacity_liters: t.capacityLiters,
+        max_detour_km: t.maxDetourKm,
+        status: t.status,
+      })),
+  },
+  {
+    name: 'shipments',
+    keys: ['id'],
+    rows: (d) =>
+      d.shipments.map((s) => ({
+        id: s.id,
+        sender_id: s.senderId,
+        pickup: json(s.pickup),
+        dropoff: json(s.dropoff),
+        pickup_from: s.pickupFrom,
+        pickup_to: s.pickupTo,
+        deliver_by: s.deliverBy,
+        weight_kg: s.weightKg,
+        volume_liters: s.volumeLiters,
+        description: s.description,
+        prohibited_declaration: s.prohibitedDeclaration,
+        status: s.status,
+        photo_id: s.photoId ?? null,
+      })),
+  },
+  {
+    name: 'offers',
+    keys: ['id'],
+    rows: (d) => {
+      // Kabulü bırakan satırlar önce yazılır; aksi halde tekil kabul dizini geçici olarak çakışabilir.
+      const holds = (o: Offer) => Number(o.status === 'accepted' || o.status === 'delivered');
+      return [...d.offers]
+        .sort((a, b) => holds(a) - holds(b))
+        .map((o) => ({
+          id: o.id,
+          trip_id: o.tripId,
+          shipment_id: o.shipmentId,
+          match: json(o.match),
+          status: o.status,
+          delivery_code: o.delivery?.code ?? null,
+          delivery_attempts: o.delivery?.attempts ?? null,
+          delivered_at: o.delivery?.deliveredAt ?? null,
+          created_at: o.createdAt,
+        }));
+    },
+  },
+  {
+    name: 'complaints',
+    keys: ['id'],
+    rows: (d) =>
+      d.complaints.map((c) => ({
+        id: c.id,
+        by_id: c.byId,
+        offer_id: c.offerId,
+        text: c.text,
+        created_at: c.createdAt,
+        resolution_note: c.resolution?.note ?? null,
+        resolved_by: c.resolution?.byId ?? null,
+        resolved_at: c.resolution?.at ?? null,
+      })),
+  },
+  {
+    name: 'blocks',
+    keys: ['by_id', 'blocked_id'],
+    rows: (d) => d.blocks.map((b) => ({ by_id: b.byId, blocked_id: b.blockedId })),
+  },
+  {
+    name: 'preregistrations',
+    keys: ['email', 'role'],
+    rows: (d) => d.preregistrations.map((p) => ({ email: p.email, role: p.role, city: p.city, consent_at: p.consentAt })),
+  },
+  {
+    name: 'audit_log',
+    keys: ['id'],
+    rows: (d) => d.audit.map((a) => ({ id: a.id, at: a.at, user_id: a.userId, action: a.action, target: a.target })),
+  },
+];
+
+type Snapshot = Map<string, { row: Row; text: string }>;
+
+function snapshot(table: Table, data: Data): Snapshot {
+  return new Map(table.rows(data).map((row) => [json(table.keys.map((k) => row[k])), { row, text: json(row) }]));
+}
+
+function upsert(table: Table, row: Row) {
+  const cols = Object.keys(row);
+  const rest = cols.filter((c) => !table.keys.includes(c));
+  const action = rest.length ? `DO UPDATE SET ${rest.map((c) => `${c} = EXCLUDED.${c}`).join(', ')}` : 'DO NOTHING';
+  return {
+    text: `INSERT INTO ${table.name} (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')})
+           ON CONFLICT (${table.keys.join(', ')}) ${action}`,
+    params: cols.map((c) => row[c]),
+  };
+}
+
+const iso = (v: Date | string) => new Date(v).toISOString();
+const ms = (v: Date | string) => new Date(v).getTime();
+
+async function load(sql: Queryable): Promise<Data> {
+  const all = async (text: string) => (await sql.query(text)).rows;
+  return {
+    users: (await all('SELECT * FROM users')).map((r) => ({
+      id: r.id,
+      email: r.email,
+      name: r.name,
+      phone: r.phone,
+      roles: r.roles,
+      passwordHash: r.password_hash,
+      verified: r.verified,
+      ...(r.suspended ? { suspended: true } : {}),
+      ...(r.deleted_at ? { deletedAt: iso(r.deleted_at) } : {}),
+      ...(r.identity ? { identity: r.identity } : {}),
+      ...(r.push_tokens.length ? { pushTokens: r.push_tokens } : {}),
+      ...(r.code_hash ? { code: { hash: r.code_hash, expiresAt: ms(r.code_expires), attempts: r.code_attempts } } : {}),
+      ...(r.reset_hash
+        ? { reset: { hash: r.reset_hash, expiresAt: ms(r.reset_expires), attempts: r.reset_attempts } }
+        : {}),
+    })),
+    sessions: (await all('SELECT * FROM sessions')).map((r) => ({
+      tokenHash: r.token_hash,
+      userId: r.user_id,
+      expiresAt: ms(r.expires_at),
+    })),
+    trips: (await all('SELECT * FROM trips ORDER BY depart_at')).map((r) => ({
+      id: r.id,
+      driverId: r.driver_id,
+      origin: r.origin,
+      destination: r.destination,
+      stops: r.stops,
+      departAt: iso(r.depart_at),
+      capacityKg: r.capacity_kg,
+      capacityLiters: r.capacity_liters,
+      maxDetourKm: r.max_detour_km,
+      status: r.status,
+    })),
+    shipments: (await all('SELECT * FROM shipments ORDER BY pickup_from')).map((r) => ({
+      id: r.id,
+      senderId: r.sender_id,
+      pickup: r.pickup,
+      dropoff: r.dropoff,
+      pickupFrom: iso(r.pickup_from),
+      pickupTo: iso(r.pickup_to),
+      deliverBy: iso(r.deliver_by),
+      weightKg: r.weight_kg,
+      volumeLiters: r.volume_liters,
+      description: r.description,
+      prohibitedDeclaration: r.prohibited_declaration,
+      status: r.status,
+      ...(r.photo_id ? { photoId: r.photo_id } : {}),
+    })),
+    offers: (await all('SELECT * FROM offers ORDER BY created_at')).map((r) => ({
+      id: r.id,
+      tripId: r.trip_id,
+      shipmentId: r.shipment_id,
+      match: r.match,
+      status: r.status,
+      createdAt: iso(r.created_at),
+      ...(r.delivery_code
+        ? {
+            delivery: {
+              code: r.delivery_code,
+              attempts: r.delivery_attempts,
+              ...(r.delivered_at ? { deliveredAt: iso(r.delivered_at) } : {}),
+            },
+          }
+        : {}),
+    })),
+    complaints: (await all('SELECT * FROM complaints ORDER BY created_at')).map((r) => ({
+      id: r.id,
+      byId: r.by_id,
+      offerId: r.offer_id,
+      text: r.text,
+      createdAt: iso(r.created_at),
+      ...(r.resolved_at
+        ? { resolution: { note: r.resolution_note, byId: r.resolved_by, at: iso(r.resolved_at) } }
+        : {}),
+    })),
+    blocks: (await all('SELECT * FROM blocks')).map((r) => ({ byId: r.by_id, blockedId: r.blocked_id })),
+    preregistrations: (await all('SELECT * FROM preregistrations ORDER BY consent_at')).map((r) => ({
+      email: r.email,
+      role: r.role,
+      city: r.city,
+      consentAt: iso(r.consent_at),
+    })),
+    audit: (await all('SELECT * FROM audit_log ORDER BY seq')).map((r) => ({
+      id: r.id,
+      at: iso(r.at),
+      userId: r.user_id,
+      action: r.action,
+      target: r.target,
+    })),
+  };
+}
+
+export async function createPostgresStore(sql: Sql): Promise<Store> {
+  const { rows } = await sql.query("SELECT to_regclass('public.users') IS NOT NULL AS ready");
+  if (!rows[0].ready) {
+    const schema = await readFile(new URL('../../../db/schema.sql', import.meta.url), 'utf8');
+    await sql.script(`BEGIN;\n${schema}\nCOMMIT;`);
+  }
+  await sql.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS identity jsonb');
+  const data = await load(sql);
+  let persisted = TABLES.map((t) => snapshot(t, data));
+  let queue: Promise<void> = Promise.resolve();
+
+  async function flush() {
+    // Anlık görüntü eşzamanlı alınır: yazım sürerken gelen değişiklikler sonraki tura kalır.
+    const next = TABLES.map((t) => snapshot(t, data));
+    const writes: { text: string; params: unknown[] }[] = [];
+    TABLES.forEach((table, i) => {
+      for (const [key, { row, text }] of next[i]!) {
+        if (persisted[i]!.get(key)?.text !== text) writes.push(upsert(table, row));
+      }
+    });
+    const deletes: typeof writes = [];
+    for (let i = TABLES.length - 1; i >= 0; i--) {
+      const table = TABLES[i]!;
+      for (const [key, { row }] of persisted[i]!) {
+        if (next[i]!.has(key)) continue;
+        deletes.push({
+          text: `DELETE FROM ${table.name} WHERE ${table.keys.map((k, n) => `${k} = $${n + 1}`).join(' AND ')}`,
+          params: table.keys.map((k) => row[k]),
+        });
+      }
+    }
+    // Silmeler önce: yeniden eklenen tekil değerler (ör. e-posta ile ön kayıt) çakışmaz.
+    const statements = [...deletes, ...writes];
+    if (statements.length === 0) return;
+    await sql.transaction(async (q) => {
+      for (const s of statements) await q.query(s.text, s.params);
+    });
+    persisted = next;
+  }
+
+  return {
+    data,
+    save() {
+      // Önceki yazım başarısız olsa da sıradaki dener; fark yeniden hesaplanır.
+      queue = queue.catch(() => {}).then(flush);
+      return queue;
+    },
+  };
+}
+
+/** Üretim bağlantısı. İkinci bir API sürecinin aynı veritabanına yazmasını engeller. */
+export async function connectPostgres(url: string): Promise<Sql> {
+  const { default: pg } = await import('pg');
+  const pool = new pg.Pool({ connectionString: url, max: 5 });
+  pool.on('error', (e) => console.error('PostgreSQL bağlantı hatası', e));
+  const lock = await pool.connect();
+  const { rows } = await lock.query('SELECT pg_try_advisory_lock(792001) AS ok');
+  if (!rows[0].ok) throw new Error('Bu veritabanına bağlı başka bir API süreci var.');
+  // Kilit bağlantısı koparsa süreç durur; yeniden başlarken kilidi tekrar alır.
+  lock.on('error', (e) => {
+    console.error('Veritabanı kilidi kayboldu', e);
+    process.exit(1);
+  });
+  return {
+    query: (text, params) => pool.query(text, params),
+    script: async (text) => void (await pool.query(text)),
+    async transaction(work) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await work(client);
+        await client.query('COMMIT');
+      } catch (e) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw e;
+      } finally {
+        client.release();
+      }
+    },
+  };
+}
