@@ -54,8 +54,8 @@ export default function DriverSection({ token, trips, offers, realShipments, rel
         <h2>Yolculuk ekle</h2>
         {draft && <p className="success" role="status">Ana sayfada girdiğiniz bilgiler dolduruldu. Kontrol edip kaydedin.</p>}
         <div className="grid">
-          <LocationField name="origin" label="Çıkış" initial={draft?.from} />
-          <LocationField name="destination" label="Varış" initial={draft?.to} />
+          <LocationField name="origin" label="Çıkış" initial={draft?.from} initialDistrict={draft?.fromDistrict} />
+          <LocationField name="destination" label="Varış" initial={draft?.to} initialDistrict={draft?.toDistrict} />
           <LocationField name="stop1" label="1. durak" optional />
           <LocationField name="stop2" label="2. durak" optional />
           <LocationField name="stop3" label="3. durak" optional />

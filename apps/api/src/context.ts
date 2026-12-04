@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { RoutingProvider, Shipment, Trip } from '@yolla/core';
+import type { RoadProvider, RoutingProvider, Shipment, Trip } from '@yolla/core';
 import type { Blobs } from './blobs.ts';
 import { vault, type Registry } from './identity.ts';
 import type { Notifier } from './notify.ts';
@@ -18,6 +18,8 @@ export interface Config {
 export interface Deps {
   store: Store;
   routing: RoutingProvider;
+  /** Haritadaki yol çizimi; yol sunucusu yoksa boş. */
+  road?: RoadProvider;
   config: Config;
   notifier: Notifier;
   blobs: Blobs;
@@ -30,6 +32,7 @@ export type Body = Record<string, unknown>;
 export interface Request {
   body: Body;
   params: string[];
+  query: URLSearchParams;
   user: User | null;
   token: string | null;
 }

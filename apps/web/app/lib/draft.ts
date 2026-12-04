@@ -1,11 +1,15 @@
-import { CORRIDOR } from '../../../../packages/core/src/corridor.ts';
 import { haversineKm } from '../../../../packages/core/src/routing.ts';
+import type { Point } from './api';
+import { districtsOf, province } from './places';
 
 /** Ana sayfada girilen bilgiler. Kayıt/girişten sonra panel formunu doldurur. */
 export interface Draft {
   role: 'sender' | 'driver' | '';
   from: string;
+  /** Boş: il merkezi */
+  fromDistrict: string;
   to: string;
+  toDistrict: string;
   date: string;
   slot: keyof typeof SLOTS | '';
   /** -1: seçilmedi */
@@ -58,7 +62,9 @@ export const dateText = (date: string) =>
 export const emptyDraft = (): Draft => ({
   role: '',
   from: '',
+  fromDistrict: '',
   to: '',
+  toDistrict: '',
   date: '',
   slot: '',
   deliverDays: -1,
@@ -76,7 +82,13 @@ export function readDraft(): Draft | null {
     if (!d) return null;
     // Günü geçmiş taslakta yalnızca tarih ve hazır işareti silinir.
     const stale = d.date !== '' && d.date < localDate();
-    return { ...emptyDraft(), ...d, ...(stale ? { date: '', ready: false } : {}) };
+    const draft: Draft = { ...emptyDraft(), ...d, ...(stale ? { date: '', ready: false } : {}) };
+    // Listede olmayan eski il veya ilçe adı silinir.
+    for (const side of ['from', 'to'] as const) {
+      if (draft[side] && !province(draft[side])) Object.assign(draft, { [side]: '', ready: false });
+      if (!districtsOf(draft[side]).includes(draft[`${side}District`])) draft[`${side}District`] = '';
+    }
+    return draft;
   } catch {
     return null;
   }
@@ -92,18 +104,8 @@ export function readyDraft(role: 'sender' | 'driver') {
 export const writeDraft = (d: Draft) => sessionStorage.setItem(KEY, JSON.stringify(d));
 export const clearDraft = () => sessionStorage.removeItem(KEY);
 
-/** İki şehir arasındaki koridor dilimi, gidiş yönünde. */
-export function corridorPath(from: string, to: string) {
-  const a = CORRIDOR.findIndex((c) => c.label === from);
-  const b = CORRIDOR.findIndex((c) => c.label === to);
-  if (a < 0 || b < 0 || a === b) return [];
-  const slice = CORRIDOR.slice(Math.min(a, b), Math.max(a, b) + 1);
-  return a < b ? slice : slice.reverse();
-}
-
-/** Şehir merkezleri üzerinden kaba tahmin; gerçek yol mesafesi değildir. */
-export function estimate(from: string, to: string) {
-  const path = corridorPath(from, to);
-  const km = path.slice(1).reduce((sum, c, i) => sum + haversineKm(path[i]!, c) * 1.25, 0);
+/** Seçilen noktalar arasında kuş uçuşu mesafeden kaba tahmin; gerçek yol mesafesi değildir. */
+export function estimate(from?: Point, to?: Point) {
+  const km = from && to ? haversineKm(from, to) * 1.25 : 0;
   return { km: Math.round(km / 10) * 10, hours: Math.max(1, Math.round(km / 70)) };
 }

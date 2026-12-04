@@ -50,3 +50,60 @@ export function osrmRouting(baseUrl: string, fetchImpl: typeof fetch = fetch): R
     },
   };
 }
+
+export interface RoadPath extends Leg {
+  /** Yolu izleyen [enlem, boylam] noktaları. */
+  line: [number, number][];
+}
+
+export type RoadProvider = (from: Point, to: Point) => Promise<RoadPath>;
+
+/** Haritada çizmek için iki nokta arasındaki yolun şeklini verir. */
+export function osrmRoad(baseUrl: string, fetchImpl: typeof fetch = fetch): RoadProvider {
+  return async (from, to) => {
+    const res = await fetchImpl(
+      `${baseUrl.replace(/\/$/, '')}/route/v1/driving/${from.lon},${from.lat};${to.lon},${to.lat}?overview=full&geometries=geojson`,
+      { signal: AbortSignal.timeout(8000) },
+    );
+    if (!res.ok) throw new Error(`OSRM yanıtı: ${res.status}`);
+    const body = (await res.json()) as {
+      code: string;
+      routes?: { distance: number; duration: number; geometry: { coordinates: [number, number][] } }[];
+    };
+    const route = body.routes?.[0];
+    if (body.code !== 'Ok' || !route) throw new Error(`OSRM rota bulamadı: ${body.code}`);
+    return {
+      distanceKm: route.distance / 1000,
+      durationMin: route.duration / 60,
+      line: simplifyLine(route.geometry.coordinates.map(([lon, lat]) => [lat, lon])),
+    };
+  };
+}
+
+/** Douglas–Peucker: yoldan en çok `tolerance` derece (yaklaşık 200 m) sapan daha az noktalı çizgi. */
+export function simplifyLine(line: [number, number][], tolerance = 0.002): [number, number][] {
+  if (line.length < 3) return line;
+  const keep = new Set([0, line.length - 1]);
+  const stack: [number, number][] = [[0, line.length - 1]];
+  while (stack.length) {
+    const [first, last] = stack.pop()!;
+    const [aLat, aLon] = line[first]!;
+    const [bLat, bLon] = line[last]!;
+    const dLat = bLat - aLat;
+    const dLon = bLon - aLon;
+    const length = dLat * dLat + dLon * dLon;
+    let far = 0;
+    let at = -1;
+    for (let i = first + 1; i < last; i++) {
+      const [lat, lon] = line[i]!;
+      const t = length ? Math.max(0, Math.min(1, ((lat - aLat) * dLat + (lon - aLon) * dLon) / length)) : 0;
+      const distance = Math.hypot(lat - aLat - t * dLat, lon - aLon - t * dLon);
+      if (distance > far) [far, at] = [distance, i];
+    }
+    if (far > tolerance) {
+      keep.add(at);
+      stack.push([first, at], [at, last]);
+    }
+  }
+  return line.filter((_, i) => keep.has(i));
+}

@@ -18,7 +18,7 @@ sh deploy/osrm-hazirla.sh
 cd deploy && docker compose --profile osrm up -d
 ```
 
-`OSRM_URL` boşken kuş uçuşuna dayalı tahmin kullanılır.
+`OSRM_URL` boşken eşleştirmede kuş uçuşuna dayalı tahmin kullanılır ve ana sayfadaki harita gerçek yolu çizemez (kesik düz çizgi gösterir). Herkese açık OSRM deneme sunucusu yalnızca geliştirme modunda kullanılır; yayına uygun değildir.
 
 ## Yedek ve geri yükleme
 

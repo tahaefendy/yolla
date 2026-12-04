@@ -35,10 +35,10 @@ const STEPS = [
 const QUESTIONS = [
   ['Neden kimlik bilgisi isteniyor?', 'Güvenlik için. Bilgiler şifreli saklanır, yalnızca yönetici görür; yasaklı madde gibi bir olayda avukatlara ve yetkili birimlere iletilebilir.'],
   ['Şu an gerçekten gönderi taşınıyor mu?', 'Hayır. Bu bir eşleşme denemesi: gerçek gönderi taşınmaz ve ücret alınmaz.'],
-  ['Hangi yollarda çalışıyor?', 'Şimdilik yalnızca İstanbul–Erzurum koridoru ve aradaki şehirler.'],
+  ['Hangi yollarda çalışıyor?', 'Türkiye içindeki 81 il ve ilçeleri arasında. Yurt dışı yok.'],
   ['İletişim bilgim kimlere görünür?', 'Deneme süresince taraflara telefon ve e-posta paylaşılmaz; yalnızca ad görünür.'],
   ['Puan neye göre hesaplanıyor?', 'Sapma mesafesi, zaman uyumu, yol örtüşmesi ve kapasiteye göre.'],
-  ['Mesafe ve süre kesin mi?', 'Hayır. Ana sayfadaki değerler şehir merkezleri üzerinden yapılan kaba tahmindir.'],
+  ['Mesafe ve süre kesin mi?', 'Hayır. Ana sayfadaki değerler il veya ilçe merkezleri arasında kuş uçuşu mesafeden yapılan kaba tahmindir.'],
 ];
 
 export default function Home() {
@@ -49,7 +49,7 @@ export default function Home() {
         <div className="hero">
           <div>
             <h1>Gönderiniz, zaten o yöne giden biriyle.</h1>
-            <p className="lead">İstanbul–Erzurum yolunda sürücü ve göndericiyi buluşturmayı deniyoruz.</p>
+            <p className="lead">Türkiye’nin illeri arasında sürücü ve göndericiyi buluşturmayı deniyoruz.</p>
           </div>
           <TripPlanner />
           <p className="muted" style={{ margin: 0 }}>
@@ -100,9 +100,9 @@ export default function Home() {
       </main>
       <footer>
         <p>
-          <strong>Yolla</strong> · İstanbul–Erzurum eşleşme denemesi
+          <strong>Yolla</strong> · Türkiye içi eşleşme denemesi
         </p>
-        <p>Harita verisi © OpenStreetMap katkıcıları</p>
+        <p>Harita verisi © OpenStreetMap katkıcıları · İlçe konumları GeoNames (CC BY 4.0)</p>
         <p>
           <Link href="/yonetim">Yönetici paneli</Link>
         </p>

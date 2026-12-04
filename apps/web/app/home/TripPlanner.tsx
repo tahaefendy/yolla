@@ -2,7 +2,6 @@
 
 import Link from 'next/link';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { CORRIDOR } from '../../../../packages/core/src/corridor.ts';
 import { readSession } from '../lib/api';
 import {
   DELIVERY,
@@ -11,7 +10,6 @@ import {
   SPACES,
   dateText,
   emptyDraft,
-  estimate,
   localDate,
   readDraft,
   writeDraft,
@@ -19,7 +17,8 @@ import {
 } from '../lib/draft';
 import { DatePicker, TimeSelect } from '../lib/datepicker';
 import { DetourHelp } from '../lib/help';
-import RouteMap from './RouteMap';
+import { PROVINCES, districtsOf, pointFor } from '../lib/places';
+import MapStage from './MapStage';
 
 const STEPS = ['Güzergâh', 'Ayrıntılar', 'Özet'];
 
@@ -62,14 +61,13 @@ export default function TripPlanner() {
     setDraft({ ...draft, ...patch, ready: false });
   };
   const sender = draft.role === 'sender';
-  const route = estimate(draft.from, draft.to);
   const next = !draft.from ? 'from' : !draft.to ? 'to' : turn;
   const today = localDate();
   const now = new Date().toTimeString().slice(0, 5);
   const slotOver = (k: Draft['slot']) => k !== '' && draft.date === today && SLOTS[k].end <= now;
 
   function pickFromMap(label: string) {
-    set(next === 'from' ? { from: label } : { to: label });
+    set(next === 'from' ? { from: label, fromDistrict: '' } : { to: label, toDistrict: '' });
     setTurn(next === 'from' ? 'to' : 'from');
     setStep(0);
   }
@@ -135,17 +133,30 @@ export default function TripPlanner() {
   );
 
   const cities = (key: 'from' | 'to', label: string) => (
-    <label>
-      {label}
-      <select value={draft[key]} onChange={(e) => set({ [key]: e.target.value })}>
-        <option value="" disabled>
-          Şehir seçin
-        </option>
-        {CORRIDOR.map((c) => (
-          <option key={c.label}>{c.label}</option>
+    <div className="place">
+      <label>
+        {label}
+        <select value={draft[key]} onChange={(e) => set({ [key]: e.target.value, [`${key}District`]: '' })}>
+          <option value="" disabled>
+            Şehir seçin
+          </option>
+          {PROVINCES.map((c) => (
+            <option key={c.label}>{c.label}</option>
+          ))}
+        </select>
+      </label>
+      <select
+        aria-label={`${label}: ilçe`}
+        disabled={!draft[key]}
+        value={draft[`${key}District`]}
+        onChange={(e) => set({ [`${key}District`]: e.target.value })}
+      >
+        <option value="">{draft[key] ? 'İlçe seçin (il merkezi)' : 'Önce şehir seçin'}</option>
+        {districtsOf(draft[key]).map((d) => (
+          <option key={d}>{d}</option>
         ))}
       </select>
-    </label>
+    </div>
   );
 
   let body: ReactNode;
@@ -154,7 +165,7 @@ export default function TripPlanner() {
       <>
         <div className="od">
           {cities('from', 'Nereden')}
-          <button type="button" className="swap" aria-label="Nereden ve nereye yerini değiştir" onClick={() => set({ from: draft.to, to: draft.from })}>
+          <button type="button" className="swap" aria-label="Nereden ve nereye yerini değiştir" onClick={() => set({ from: draft.to, fromDistrict: draft.toDistrict, to: draft.from, toDistrict: draft.fromDistrict })}>
             ⇅
           </button>
           {cities('to', 'Nereye')}
@@ -246,7 +257,7 @@ export default function TripPlanner() {
         <dl className="summary">
           <dt>Güzergâh</dt>
           <dd>
-            {draft.from} → {draft.to}
+            {pointFor(draft.from, draft.fromDistrict)?.label} → {pointFor(draft.to, draft.toDistrict)?.label}
           </dd>
           <dt>Gün</dt>
           <dd>{dateText(draft.date)}</dd>
@@ -334,24 +345,19 @@ export default function TripPlanner() {
         )}
       </form>
 
-      <div className="mapbox">
-        <RouteMap from={draft.from} to={draft.to} onCity={pickFromMap} />
-        <div className="mapinfo" aria-live="polite">
-          {route.km > 0 ? (
-            <>
-              <strong>
-                {draft.from} → {draft.to}
-              </strong>
-              <span>
-                yaklaşık {route.km} km · {route.hours} saat
-              </span>
-            </>
-          ) : (
-            <strong>{draft.from && draft.from === draft.to ? 'İki farklı şehir seçin' : 'Güzergâh henüz seçilmedi'}</strong>
-          )}
-          <span className="muted">Haritada şehre dokunun: şimdi “{next === 'from' ? 'Nereden' : 'Nereye'}” seçiliyor.</span>
-        </div>
-      </div>
+      <MapStage
+        from={draft.from}
+        fromDistrict={draft.fromDistrict}
+        to={draft.to}
+        toDistrict={draft.toDistrict}
+        next={next}
+        onCity={pickFromMap}
+        onClear={() => {
+          set({ from: '', fromDistrict: '', to: '', toDistrict: '' });
+          setTurn('from');
+          setStep(0);
+        }}
+      />
     </div>
   );
 }

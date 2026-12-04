@@ -63,8 +63,8 @@ export default function SenderSection({ token, shipments, offers, reload, locked
         <h2>Gönderi ekle</h2>
         {draft && <p className="success" role="status">Ana sayfada girdiğiniz bilgiler dolduruldu. Kontrol edip kaydedin.</p>}
         <div className="grid">
-          <LocationField name="pickup" label="Alım" initial={draft?.from} />
-          <LocationField name="dropoff" label="Teslim" initial={draft?.to} />
+          <LocationField name="pickup" label="Alım" initial={draft?.from} initialDistrict={draft?.fromDistrict} />
+          <LocationField name="dropoff" label="Teslim" initial={draft?.to} initialDistrict={draft?.toDistrict} />
           <DateTimeField label="En erken alım" name="pickupFrom" initial={draft ? `${draft.date}T${SLOTS[draft.slot].start}` : ''} />
           <DateTimeField label="En geç alım" name="pickupTo" initial={draft ? `${draft.date}T${SLOTS[draft.slot].end}` : ''} />
           <DateTimeField label="Son teslim" name="deliverBy" initial={draft ? `${localDate(draft.deliverDays, new Date(`${draft.date}T12:00`))}T23:59` : ''} />

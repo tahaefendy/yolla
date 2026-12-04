@@ -4,6 +4,7 @@ import { adminRoutes } from './routes/admin.ts';
 import { authRoutes } from './routes/auth.ts';
 import { listingRoutes } from './routes/listings.ts';
 import { offerRoutes } from './routes/offers.ts';
+import { roadRoutes } from './routes/roads.ts';
 import { rateLimiter, sha256 } from './security.ts';
 import type { Role } from './store.ts';
 import { HttpError } from './validate.ts';
@@ -33,6 +34,7 @@ export function createApp(deps: Deps): Server {
   authRoutes(on, ctx);
   offerRoutes(on, ctx);
   adminRoutes(on, ctx);
+  roadRoutes(on, ctx);
 
   const sessionUser = (token: string | null) => {
     if (!token) return null;
@@ -63,7 +65,7 @@ export function createApp(deps: Deps): Server {
     let status = 200;
     let result: unknown;
     try {
-      const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+      const { pathname: path, searchParams: query } = new URL(req.url ?? '/', 'http://localhost');
       const ip = clientIp(req);
       if (!generalLimit(ip)) throw new HttpError(429, 'Çok fazla istek');
       let params: string[] = [];
@@ -85,7 +87,7 @@ export function createApp(deps: Deps): Server {
       }
       const body = req.method === 'POST' ? await readJson(req, route.maxBody ?? DEFAULT_BODY) : {};
       mutated = req.method === 'POST';
-      result = await route.handler({ body, params, user, token });
+      result = await route.handler({ body, params, query, user, token });
     } catch (e) {
       if (e instanceof HttpError) {
         status = e.status;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import type { TestContext } from 'node:test';
 import { randomBytes } from 'node:crypto';
-import { city, estimateRouting } from '@yolla/core';
+import { city, estimateRouting, type RoadProvider } from '@yolla/core';
 import { createApp } from '../src/app.ts';
 import { memoryBlobs } from '../src/blobs.ts';
 import { noRegistry } from '../src/identity.ts';
@@ -30,12 +30,13 @@ export function identityInput(name: string, roles: string[]) {
   };
 }
 
-export async function start(t: TestContext, realShipments: boolean, store: Store = createStore()) {
+export async function start(t: TestContext, realShipments: boolean, store: Store = createStore(), road?: RoadProvider) {
   const blobs = memoryBlobs();
   const sent: string[] = [];
   const server = createApp({
     store,
     routing: estimateRouting(),
+    road,
     config: { devMode: true, realShipments, adminEmail: 'yonetici@example.test' },
     blobs,
     dataKey: randomBytes(32),

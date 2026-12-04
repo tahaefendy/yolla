@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { estimateRouting, osrmRouting } from '@yolla/core';
+import { estimateRouting, osrmRoad, osrmRouting } from '@yolla/core';
 import { createApp } from './app.ts';
 import { directoryBlobs, memoryBlobs } from './blobs.ts';
 import { noRegistry } from './identity.ts';
@@ -51,6 +51,10 @@ function dataKey(): Buffer {
   return key;
 }
 
+// Herkese açık OSRM deneme sunucusu yalnızca geliştirmede, haritadaki çizim için kullanılır.
+// Yayında kendi yol sunucunuz (OSRM_URL) gerekir.
+const roadUrl = env.OSRM_URL || (devMode ? 'https://router.project-osrm.org' : '');
+
 const notifier: Notifier = {
   mail: env.SMTP_URL ? await smtpMail(env.SMTP_URL, env.MAIL_FROM ?? 'yolla@localhost') : consoleNotifier.mail,
   push: env.EXPO_PUSH === 'true' ? expoPush : devMode ? consoleNotifier.push : async () => {},
@@ -62,6 +66,7 @@ const server = createApp({
   registry: noRegistry,
   blobs: uploadDir ? directoryBlobs(uploadDir) : memoryBlobs(),
   routing: env.OSRM_URL ? osrmRouting(env.OSRM_URL) : estimateRouting(),
+  road: roadUrl ? osrmRoad(roadUrl) : undefined,
   config: {
     devMode,
     realShipments: env.REAL_SHIPMENTS === 'true',

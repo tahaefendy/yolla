@@ -187,10 +187,32 @@ button.swap:hover:not(:disabled) { background: var(--surface); }
 .summary { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; padding: 16px; background: var(--soft); border-radius: 12px; }
 .summary dt { color: var(--muted); font-size: 0.875rem; }
 .summary dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
-.mapbox { position: relative; min-height: 360px; border-radius: 24px; overflow: hidden; box-shadow: var(--shadow); background: var(--soft); }
+.mapbox { display: flex; flex-direction: column; min-width: 0; min-height: 360px; border-radius: 24px; overflow: hidden; box-shadow: var(--shadow); background: var(--soft); }
 @media (min-width: 960px) { .mapbox { min-height: 600px; } }
-.mapbox .canvas { position: absolute; inset: 0; z-index: 0; }
-.mapinfo { position: absolute; left: 16px; right: 16px; bottom: 40px; z-index: 500; display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; background: var(--bg); border-radius: 16px; padding: 12px 16px; box-shadow: var(--shadow); }
+.mapview { position: relative; flex: 1; min-height: 320px; }
+.mapbox .canvas { position: absolute; inset: 0; z-index: 0; background: #eef2f0; }
+.mapinfo button.link { min-height: 32px; margin-left: auto; }
+.place { display: grid; gap: 4px; align-content: start; }
+
+/* Örnek animasyon */
+.demo { display: grid; gap: 8px; margin: 0; padding: 16px; background: var(--card); border-top: 1px solid var(--line); }
+.demo p { margin: 0; }
+.demo-head, .demo-title { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.demo-badge { background: var(--warn); border: 1px solid var(--warn-line); border-radius: 999px; padding: 4px 12px; font-size: 0.75rem; font-weight: 700; }
+.demo-controls { display: flex; gap: 8px; }
+.demo-controls button.secondary { min-height: 36px; padding: 0 16px; font-size: 0.875rem; }
+.demo-track { display: flex; gap: 3px; }
+.demo-track i { flex: 1; height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.demo-track b { display: block; height: 100%; background: var(--accent); }
+.demo-body { display: grid; gap: 8px; align-content: start; min-height: 168px; animation: appear 0.35s ease-out; }
+.demo-body dl { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); margin: 0; }
+.demo-body dl div { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; min-width: 0; }
+.demo-body dt { color: var(--muted); font-size: 0.75rem; }
+.demo-body dd { margin: 0; font-weight: 700; font-size: 0.875rem; overflow-wrap: anywhere; }
+.demo-button { justify-self: start; background: var(--accent); color: var(--on-accent); border-radius: 999px; padding: 8px 20px; font-weight: 700; font-size: 0.875rem; transition: transform 0.15s, box-shadow 0.15s; }
+.demo-button.pressed { transform: scale(0.95); box-shadow: 0 0 0 6px var(--surface), 0 0 0 8px var(--accent); }
+@keyframes appear { from { opacity: 0; transform: translateY(8px); } }
+.mapinfo { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; background: var(--card); border-top: 1px solid var(--line); padding: 12px 16px; }
 .mapinfo strong { font-size: 1.125rem; }
 .band { padding: 64px var(--side) 0; margin: 0; }
 .howto { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); list-style: none; padding: 0; margin: 0; }
@@ -291,7 +313,7 @@ button.help-button:hover:not(:disabled), button.help-button[aria-expanded='true'
   .card { padding: 16px; }
   .auth aside { padding: 16px; gap: 8px; }
   .auth aside p { display: none; }
-  .mapinfo { left: 8px; right: 8px; bottom: 36px; padding: 8px 12px; gap: 0 16px; }
+  .mapinfo { padding: 8px 12px; gap: 0 16px; }
   .mapinfo .muted { display: none; }
   .mapinfo strong { font-size: 1rem; }
 }
