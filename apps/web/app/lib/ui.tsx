@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
+import { typePhone } from '../../../../packages/core/src/contact.ts';
 import { CORRIDOR } from '../../../../packages/core/src/corridor.ts';
 
 /** Bir işlemi yürütür; çift tıklamayı engeller ve hatayı gösterir. */
@@ -63,6 +64,28 @@ export function Field(props: React.InputHTMLAttributes<HTMLInputElement> & { lab
     <label>
       {label}
       <input required {...input} />
+    </label>
+  );
+}
+
+/** Cep telefonu: yalnızca rakam kabul eder, yazarken "05XXXXXXXXX" veya "5XXXXXXXXX" biçiminde tutar. */
+export function PhoneField({ label, name, initial = '', required = true }: { label: string; name: string; initial?: string; required?: boolean }) {
+  const [value, setValue] = useState(initial);
+  return (
+    <label>
+      {label}
+      <input
+        name={name}
+        type="tel"
+        inputMode="numeric"
+        autoComplete="tel"
+        required={required}
+        // Yapıştırılan "+90 (5xx) xxx xx xx" kesilmeden düzenlenebilsin.
+        maxLength={25}
+        pattern="0?5[0-9]{9}"
+        value={value}
+        onChange={(e) => setValue(typePhone(e.target.value, value))}
+      />
     </label>
   );
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { sanitizeImage } from '../src/images.ts';
 import { createStore } from '../src/store.ts';
-import { offerFlow, start, identityInput } from './helpers.ts';
+import { drain, offerFlow, start, identityInput } from './helpers.ts';
 
 const segment = (marker: number, data: string) => {
   const head = Buffer.from([0xff, marker, 0, 0]);
@@ -80,7 +80,7 @@ test('kendi ilanını iptal eder, başkası edemez, karşı tarafa bildirim gide
   f.sent.length = 0;
   assert.equal((await f.call('POST', `/api/trips/${f.tripId}/cancel`, {}, f.driver)).body.status, 'cancelled');
   assert.equal((await f.call('GET', '/api/shipments/mine', undefined, f.sender)).body[0].status, 'open');
-  assert.deepEqual(f.sent, ['gonderici@example.test Teklif iptal edildi']);
+  assert.deepEqual(f.sent, ['gonderici@gmail.com Teklif iptal edildi']);
 });
 
 test('engel listelenir ve kaldırılır', async (t) => {
@@ -94,8 +94,8 @@ test('engel listelenir ve kaldırılır', async (t) => {
 
 test('parola sıfırlama eski oturumu kapatır; kayıtsız adres sızdırılmaz', async (t) => {
   const f = await offerFlow(t, false);
-  const email = 'gonderici@example.test';
-  assert.deepEqual((await f.call('POST', '/api/auth/forgot', { email: 'yok@example.test' })).body, {});
+  const email = 'gonderici@gmail.com';
+  assert.deepEqual((await f.call('POST', '/api/auth/forgot', { email: 'yok@gmail.com' })).body, {});
   const { devCode } = (await f.call('POST', '/api/auth/forgot', { email })).body;
   const password = 'yeni-deneme-parolasi';
   assert.equal((await f.call('POST', '/api/auth/reset', { email, code: devCode, password })).status, 200);
@@ -108,6 +108,11 @@ test('hesap silme kişisel veriyi kaldırır ve teklifi kapatır', async (t) => 
   const f = await offerFlow(t, false);
   const remove = (password: string) => f.call('POST', '/api/account/delete', { password }, f.sender);
   assert.equal((await remove('yanlis')).status, 403);
+  // Bloke ücret ve bakiye varken silinemez.
+  assert.match((await remove('deneme-parolasi-123')).body.error, /Bloke/);
+  await f.call('POST', `/api/shipments/${f.shipmentId}/cancel`, {}, f.sender);
+  assert.match((await remove('deneme-parolasi-123')).body.error, /bakiye var/);
+  drain(f.store, 'gonderici@gmail.com');
   assert.equal((await remove('deneme-parolasi-123')).status, 200);
   assert.equal((await f.call('GET', '/api/me', undefined, f.sender)).status, 401);
   const [offer] = (await f.call('GET', '/api/offers', undefined, f.driver)).body;
@@ -136,10 +141,10 @@ test('devasa boyut bildiren görsel reddedilir', () => {
 test('kayıt ve sıfırlama yanıtı hesabın varlığını ele vermez', async (t) => {
   const api = await start(t, false);
   await api.account('var', ['sender']);
-  const body = { email: 'var@example.test', password: 'baska-bir-parola', phone: '0000000000', roles: ['sender'], identity: identityInput('x', ['sender']) };
+  const body = { email: 'var@gmail.com', password: 'baska-bir-parola', phone: '05000000000', roles: ['sender'], identity: identityInput('x', ['sender']) };
   const again = await api.call('POST', '/api/auth/register', body);
   assert.deepEqual([again.status, again.body], [200, {}]);
-  assert.ok(api.sent.includes('var@example.test Yolla hesabınız zaten var'));
+  assert.ok(api.sent.includes('var@gmail.com Yolla hesabınız zaten var'));
   assert.equal((await api.call('POST', '/api/auth/login', body)).status, 401);
 });
 

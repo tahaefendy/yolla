@@ -6,6 +6,7 @@ import { createApp } from './app.ts';
 import { directoryBlobs, memoryBlobs } from './blobs.ts';
 import { noRegistry } from './identity.ts';
 import { consoleNotifier, expoPush, smtpMail, type Notifier } from './notify.ts';
+import { testPayments } from './payments.ts';
 import { connectPostgres, createPostgresStore } from './postgres.ts';
 import { createStore } from './store.ts';
 
@@ -51,8 +52,9 @@ function dataKey(): Buffer {
   return key;
 }
 
-// Herkese açık OSRM deneme sunucusu yalnızca geliştirmede, haritadaki çizim için kullanılır.
-// Yayında kendi yol sunucunuz (OSRM_URL) gerekir.
+// Herkese açık OSRM deneme sunucusu yalnızca geliştirmede, haritadaki çizim ve yol üzerinde
+// eşleştirme için, en çok yaklaşık saniyede bir istekle kullanılır. Yayında kendi yol
+// sunucunuz (OSRM_URL) gerekir.
 const roadUrl = env.OSRM_URL || (devMode ? 'https://router.project-osrm.org' : '');
 
 const notifier: Notifier = {
@@ -63,12 +65,20 @@ const notifier: Notifier = {
 const server = createApp({
   store,
   dataKey: dataKey(),
+  // Erişilebilir resmi sorgu yok (bkz. identity.ts). KPS erişimi alınınca Registry
+  // uygulaması yazılıp burada açık bir ayarla (varsayılan kapalı) bağlanmalı.
   registry: noRegistry,
+  // Bakiye yükleme: şimdilik yalnızca geliştirmede sahte (test) sağlayıcı; gerçek para yok.
+  // Yayında sağlayıcı yoksa yükleme kapalıdır. Gerçek iyzico bağlanınca (bkz. payments.ts):
+  //   payments: env.IYZICO_API_KEY ? iyzicoPayments({ ... }) : devMode ? testPayments() : undefined,
+  payments: devMode ? testPayments() : undefined,
   blobs: uploadDir ? directoryBlobs(uploadDir) : memoryBlobs(),
   routing: env.OSRM_URL ? osrmRouting(env.OSRM_URL) : estimateRouting(),
   road: roadUrl ? osrmRoad(roadUrl) : undefined,
+  roadIntervalMs: env.OSRM_URL ? 0 : 1100,
   config: {
     devMode,
+    demoSupply: devMode && env.DEMO_SUPPLY !== 'false',
     realShipments: env.REAL_SHIPMENTS === 'true',
     adminEmail: env.ADMIN_EMAIL?.toLowerCase() || undefined,
     trustProxy: env.TRUST_PROXY === 'true',

@@ -4,11 +4,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, when, type User } from '../lib/api';
 import { Confirm, ErrorText, useAction } from '../lib/ui';
 
-type Entry = User & {
+export type Entry = User & {
   status: 'pending' | 'approved' | 'rejected';
   submittedAt: string;
   registry: 'match' | 'mismatch' | 'unavailable';
   sharedNationalId: boolean;
+  sharedSerialNo: boolean;
   deleted: boolean;
 };
 
@@ -31,8 +32,8 @@ const STATUS = { pending: 'İnceleme bekliyor', approved: 'Onaylı', rejected: '
 const ORDER = { pending: 0, rejected: 1, approved: 2 };
 const REGISTRY = {
   match: 'Nüfus kaydıyla eşleşti',
-  mismatch: 'Nüfus kaydıyla EŞLEŞMEDİ',
-  unavailable: 'Nüfus kaydı sorgusu bağlı değil: bilgileri elle doğrulayın',
+  mismatch: 'Nüfus kaydıyla EŞLEŞMEDİ: onaylanamaz, reddedin',
+  unavailable: 'Nüfus kaydı sorgusu yapılamadı: bilgileri elle doğrulayın',
 };
 const PHOTO: Record<string, string> = {
   licenseFront: 'Sürücü belgesi, ön',
@@ -70,7 +71,7 @@ export default function Verifications({ token }: { token: string }) {
   );
 }
 
-function Application({ entry: e, token, reload }: { entry: Entry; token: string; reload: () => Promise<void> }) {
+export function Application({ entry: e, token, reload }: { entry: Entry; token: string; reload: () => Promise<void> }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [note, setNote] = useState('');
   const { busy, error, run } = useAction();
@@ -91,8 +92,12 @@ function Application({ entry: e, token, reload }: { entry: Entry; token: string;
       <p className="muted">
         {e.email} · {e.roles.includes('driver') ? 'Sürücü' : 'Gönderici'} · {when(e.submittedAt)}
       </p>
-      <p className="muted">{REGISTRY[e.registry]}</p>
+      <p className="muted">
+        {REGISTRY[e.registry]}
+        {e.registry === 'match' && e.roles.includes('driver') && ' · Sürücü belgesi ve selfie elle incelenmeli'}
+      </p>
       {e.sharedNationalId && <p className="notice">Aynı kimlik numarası başka bir hesapta da kullanılmış.</p>}
+      {e.sharedSerialNo && <p className="notice">Aynı seri numarası başka bir hesapta da kullanılmış.</p>}
       <button
         type="button"
         className="secondary"
@@ -136,7 +141,7 @@ function Application({ entry: e, token, reload }: { entry: Entry; token: string;
           </ul>
           {!e.deleted && (
             <>
-              {e.status !== 'approved' && (
+              {e.status !== 'approved' && e.registry !== 'mismatch' && (
                 <Confirm label="Onayla" effect="Belgeleri kontrol ettiniz mi?" onConfirm={() => decide(true)} />
               )}
               <label>

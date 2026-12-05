@@ -1,5 +1,6 @@
 // Yerel geliştirme için örnek sürücü ve yolculuk. API DEV_MODE=true ile çalışıyor olmalı.
-// Elle denemede gönderici için gonderici@example.test aynı parolayla kaydedilebilir.
+// E-posta yalnızca izinli sağlayıcılardan olabilir (bkz. packages/core/src/contact.ts). Adresler uydurmadır;
+// SMTP bağlı bir kurulumda bu betiği çalıştırmayın.
 const base = 'http://127.0.0.1:4000/api';
 // 1x1 örnek görsel; gerçek belge kullanmayın.
 const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -16,9 +17,9 @@ const driver = {
     license: { number: 'AB123456', class: 'B', issuedAt: '2015-01-01', expiresAt: '2035-01-01', front: pixel, back: pixel },
     selfie: { center: pixel, up: pixel, down: pixel, right: pixel, left: pixel },
   },
-  email: 'surucu@example.test',
+  email: 'yolla.deneme.surucu@icloud.com',
   password: 'yalnizca-yerel-deneme',
-  phone: '0000000000',
+  phone: '05000000000',
   roles: ['driver'],
 };
 
@@ -34,6 +35,8 @@ async function post(path, body, token) {
 }
 
 const reg = await post('/auth/register', driver);
+// Örnek kimlik başka hesaptaysa bu, kurallar değişmeden önce açılmış örnek sürücüdür.
+if (reg.status === 409) driver.email = 'surucu@example.test';
 if (reg.data.devCode) await post('/auth/verify', { ...driver, code: reg.data.devCode });
 const { data } = await post('/auth/login', driver);
 

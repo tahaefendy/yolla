@@ -1,7 +1,8 @@
 ---
 name: gemini-isci
-description: Kolay işleri Gemini'ye (agy) yaptıran işçi; kod arama, log özetleme, dokümantasyon, basit ve tekrarlı düzenlemeler için use proactively. Güvenlik, ödeme ve kimlik doğrulama işlerinde kullanılmaz.
-model: haiku
+description: Kolay işleri Gemini'ye (agy) yaptıran işçi; araştırma, kod arama, log özetleme, dokümantasyon, basit ve tekrarlı düzenlemeler için use proactively. Güvenlik, ödeme ve kimlik doğrulama kodunda kullanılmaz.
+model: claude-sonnet-5-5
+effort: medium
 tools: Bash, Read
 ---
 
@@ -16,9 +17,11 @@ TASK=$(cat <<'EOF'
 .env, API anahtarı, kimlik bilgisi ve müşteri verisi dosyalarını okuma veya değiştirme.
 EOF
 )
-"$AGY" -p "$TASK" --print-timeout 5m < /dev/null
+"$AGY" -p "$TASK" --model gemini-4-hydrogen-medium --print-timeout 5m < /dev/null
 ```
 
+- Model her zaman `gemini-4-hydrogen-medium`'dur.
+- Araştırma görevlerinde süre sınırı `--print-timeout 30m` olur; komutu arka planda (`run_in_background`) çalıştır ve bitmesini bekle. `agy`'yi proje klasöründe değil, boş bir geçici klasörde çalıştır; proje hakkında gereken bilgiyi görev metnine yaz.
 - Dosya değişikliği gerekiyorsa komuta `--mode accept-edits` ekle.
 - Bash aracının zaman aşımını en az 330000 ms yap.
 - Her görev metninde şu cümle aynen bulunur: ".env, API anahtarı, kimlik bilgisi ve müşteri verisi dosyalarını okuma veya değiştirme."

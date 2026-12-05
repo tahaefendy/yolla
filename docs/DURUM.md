@@ -4,10 +4,15 @@
 
 ## Yazıldı ve bu bilgisayarda denendi
 
-- Eşleştirme motoru, API, kullanıcı panelleri, hesap sayfası, yönetim paneli
+- Eşleştirme motoru, API, kullanıcı panelleri, hesap sayfası, ayrıntılı yönetim paneli
+- Bakiye: yükleme, çekim talebi, defter, yönetici onayı (yalnızca sahte ödeme sağlayıcısıyla; gerçek para yok)
 - Fotoğraf yükleme, haritadan nokta seçimi, parola sıfırlama, ilan iptali, engel kaldırma, hesap silme
 - PostgreSQL + PostGIS katmanı (gömülü PGlite ile)
 - Güvenlik gözden geçirmesi ([GUVENLIK.md](GUVENLIK.md))
+- Taşıma ücreti (otomatik hesap, kabulde bloke, iptalde tam iade; yalnızca test bakiyesi), paket boyutu seçici, riskli ürün uyarısı
+- Ara duraklar, araç profili, güven rozetleri, güzergâh alarmı, uygulama içi bildirimler
+- İki yönlü teklif (sürücü de gönderiye teklif gönderir), girişsiz ana sayfa önerileri, yol çizgisine dayalı "yol üzerinde" eşleştirme (geliştirmede herkese açık OSRM ile bir kez denendi)
+- Fotoğraflı alım/teslim, canlı konum, takip bağlantısı, puan ve yorum (gerçek gönderi kapalı olduğundan yalnızca otomatik testlerle ve geçici bellek içi denemede)
 - Ön kayıt formu kaldırıldı, yerine doğrudan kayıt ve giriş (daha önce toplanan ön kayıtlar veride duruyor)
 - Zorunlu kimlik bilgisi, sürücüde ehliyet ve 5 yönlü selfie, yönetici onayı (MVP planında yoktu; plan resmi kimlik doğrulamayı "sonraya" koyuyor)
 
@@ -17,17 +22,20 @@
 | --- | --- |
 | Mobil uygulama (tip denetimi ve Android paketi geçti) | Android öykünücüsü veya telefon |
 | Sunucu kurulumu, yedek | Docker kurulu bir sunucu |
-| OSRM yol mesafeleri | Türkiye verisinin hazırlanması |
+| Kendi OSRM sunucusu (yol mesafeleri ve yol üzerinde eşleştirme) | Türkiye verisinin hazırlanması |
 | E-posta gönderimi | SMTP hesabı |
 | Mobil bildirim | Expo (EAS) proje kimliği |
 | Selfie çekimi | Gerçek kamerayla deneme |
 
 ## Henüz yok
 
-- Veritabanı şema geçiş (migration) aracı
+- Mobilde sürücünün gönderi arayıp teklif göndermesi (gelen sürücü teklifini kabul / ret vardır)
+- Gerçek ödeme altyapısı (iyzico) ve ödeme kuruluşuna iade akışı; platform komisyonu (bilinçli olarak yok)
+- Sürümlü veritabanı geçiş aracı (`db/migrations/` altındaki tekrar çalıştırılabilir SQL her açılışta uygulanır)
 - Uygulama simgesi ve mağaza görselleri
 - Nüfus kaydıyla T.C. kimlik ve seri no sorgusu (kurumsal KPS erişimi gerekir); selfie'de otomatik baş yönü ve canlılık denetimi
-- Tekrarlayan yolculuk, uygulama içi mesajlaşma, canlı konum, puan ve yorum, ödeme (planda "sonraya")
+- Tekrarlayan yolculuk, uygulama içi mesajlaşma (planda "sonraya")
+- Mobilde canlı konum, takip bağlantısı, güzergâh alarmı, araç profili ve bakiye ekranı
 
 ## En sona bırakılanlar: belge, izin ve dış hesaplar
 

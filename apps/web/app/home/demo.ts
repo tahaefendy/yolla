@@ -74,11 +74,11 @@ export const PHASES: Phase[] = [
     ],
   },
   {
-    title: 'Gün ve alım saati',
+    title: 'Teslim günü ve saati',
     ms: 3000,
     rows: (s) => [
-      { label: 'Alım günü', value: s.date },
-      { label: 'Alım saati', value: `${s.slot.label} (${s.slot.start}–${s.slot.end})` },
+      { label: 'Teslim edeceğiniz gün', value: s.date },
+      { label: 'Saat aralığı', value: `${s.slot.label} (${s.slot.start}–${s.slot.end})` },
     ],
   },
   {
@@ -86,7 +86,7 @@ export const PHASES: Phase[] = [
     ms: 4000,
     button: 'Özeti gör',
     rows: (s) => [
-      { label: 'Boyut', value: `${s.size.label} (${s.size.hint})` },
+      { label: 'Boyut', value: `${s.size.label} (${s.size.example})` },
       { label: 'En geç teslim', value: s.deliver },
       { label: 'Ne gönderiyorsunuz?', value: s.item },
     ],

@@ -2,7 +2,25 @@
  * Fotoğraf meta verisini (EXIF, konum, XMP, yorum) yeniden sıkıştırmadan siler.
  * Yalnızca görüntü için gereken bölümler kopyalanır; dosya sonuna eklenen veri atılır.
  */
+import { HttpError, str } from './validate.ts';
+
 export type ImageType = 'image/jpeg' | 'image/png';
+
+/** İlan ve teslimat fotoğraflarının sınırı. */
+export const MAX_PHOTO = 2 * 1024 * 1024;
+/** Fotoğraf taşıyan isteklerin gövde sınırı (base64). */
+export const PHOTO_BODY = 3 * 1024 * 1024;
+
+/** Base64 gövdeyi doğrular ve meta verisi silinmiş görseli döner. */
+export function readPhoto(data: unknown): Buffer {
+  const raw = Buffer.from(str(data, 'data', Math.ceil(MAX_PHOTO / 3) * 4), 'base64');
+  if (raw.length > MAX_PHOTO) throw new HttpError(413, 'Fotoğraf 2 MB sınırını aşıyor');
+  const image = sanitizeImage(raw);
+  if (!image) throw new HttpError(415, 'Yalnızca geçerli JPEG veya PNG yüklenebilir');
+  return image.bytes;
+}
+
+export const imageType = (bytes: Buffer): ImageType => (bytes[0] === 0xff ? 'image/jpeg' : 'image/png');
 
 /** Küçük dosyada devasa boyut bildiren görseller, açan cihazın belleğini tüketir. */
 const MAX_PIXELS = 4096 * 4096;

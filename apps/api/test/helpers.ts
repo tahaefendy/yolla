@@ -1,21 +1,35 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import type { TestContext } from 'node:test';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { city, estimateRouting, type RoadProvider } from '@yolla/core';
-import { createApp } from '../src/app.ts';
+import { createApp, type Deps } from '../src/app.ts';
 import { memoryBlobs } from '../src/blobs.ts';
-import { noRegistry } from '../src/identity.ts';
+import { noRegistry, type Registry } from '../src/identity.ts';
+import { testPayments, type PaymentProvider } from '../src/payments.ts';
 import { createStore, type Store } from '../src/store.ts';
 
 /** 1x1 PNG */
 export const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
+/** Ada göre değişen, denetim basamakları geçerli uydurma numara (gerçek bir kişiye ait olması amaçlanmaz). */
+export function nationalIdFor(name: string) {
+  const seed = createHash('sha256').update(name).digest().readUInt32BE(0) % 100_000_000;
+  const d = [1, ...String(seed).padStart(8, '0')].map(Number);
+  const odd = d[0]! + d[2]! + d[4]! + d[6]! + d[8]!;
+  const even = d[1]! + d[3]! + d[5]! + d[7]!;
+  d.push((((odd * 7 - even) % 10) + 10) % 10);
+  d.push(d.reduce((a, b) => a + b, 0) % 10);
+  return d.join('');
+}
+export const serialFor = (name: string) =>
+  `Z${createHash('sha256').update(`seri${name}`).digest().readUInt32BE(0).toString().padStart(10, '0').replace(/^(\d{2})(\d{5}).*/, '$1Y$2')}`;
+
 export function identityInput(name: string, roles: string[]) {
   const driver = roles.includes('driver');
   return {
-    nationalId: '10000000146',
-    serialNo: 'A12B34567',
+    nationalId: nationalIdFor(name),
+    serialNo: serialFor(name),
     firstName: name,
     lastName: 'Deneme',
     birthDate: '1990-05-01',
@@ -30,17 +44,30 @@ export function identityInput(name: string, roles: string[]) {
   };
 }
 
-export async function start(t: TestContext, realShipments: boolean, store: Store = createStore(), road?: RoadProvider) {
+export async function start(
+  t: TestContext,
+  realShipments: boolean,
+  store: Store = createStore(),
+  road?: RoadProvider,
+  registry: Registry = noRegistry,
+  dataKey: Buffer = randomBytes(32),
+  /** null: sağlayıcı bağlı değil */
+  payments: PaymentProvider | null = testPayments(),
+  /** Kopya istek koruması: çoğu test alttaki denetimleri sınadığı için kapalıdır (bkz. repeat.test.ts). */
+  repeatGuard: Deps['repeatGuard'] = false,
+) {
   const blobs = memoryBlobs();
   const sent: string[] = [];
   const server = createApp({
     store,
     routing: estimateRouting(),
     road,
-    config: { devMode: true, realShipments, adminEmail: 'yonetici@example.test' },
+    config: { devMode: true, realShipments, adminEmail: 'yonetici@gmail.com' },
     blobs,
-    dataKey: randomBytes(32),
-    registry: noRegistry,
+    dataKey,
+    registry,
+    payments: payments ?? undefined,
+    repeatGuard,
     notifier: {
       mail: async (to, subject) => void sent.push(`${to} ${subject}`),
       push: async () => {},
@@ -63,10 +90,10 @@ export async function start(t: TestContext, realShipments: boolean, store: Store
   };
 
   const account = async (name: string, roles: string[], approve = true) => {
-    const email = `${name}@example.test`;
+    const email = `${name}@gmail.com`;
     const password = 'deneme-parolasi-123';
     const identity = identityInput(name, roles);
-    const reg = await call('POST', '/api/auth/register', { email, password, phone: '0000000000', roles, identity });
+    const reg = await call('POST', '/api/auth/register', { email, password, phone: '05000000000', roles, identity });
     await call('POST', '/api/auth/verify', { email, password, code: reg.body.devCode });
     if (approve) store.data.users.find((u) => u.email === email)!.identity!.status = 'approved';
     return (await call('POST', '/api/auth/login', { email, password })).body.token as string;
@@ -75,12 +102,29 @@ export async function start(t: TestContext, realShipments: boolean, store: Store
   return { call, account, sent, base, blobs, store };
 }
 
-const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+export const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+
+/** offerFlow'daki göndericinin başlangıç bakiyesi (kuruş). */
+export const OPENING = 200_000;
+
+/** Test için doğrudan deftere bakiye yazar. */
+export function fund(store: Store, email: string, amount = OPENING) {
+  const userId = store.data.users.find((u) => u.email === email)!.id;
+  store.data.ledger.push({ id: randomUUID(), userId, amount, kind: 'adjustment', ref: randomUUID(), at: new Date().toISOString() });
+}
+
+/** Bakiyeyi sıfırlar (hesap silme denemeleri için). */
+export function drain(store: Store, email: string) {
+  const userId = store.data.users.find((u) => u.email === email)!.id;
+  const total = store.data.ledger.reduce((sum, e) => (e.userId === userId ? sum + e.amount : sum), 0);
+  if (total) fund(store, email, -total);
+}
 
 export async function offerFlow(t: TestContext, realShipments: boolean, store?: Store) {
   const api = await start(t, realShipments, store);
   const driver = await api.account('surucu', ['driver']);
   const sender = await api.account('gonderici', ['sender']);
+  fund(api.store, 'gonderici@gmail.com');
   const trip = await api.call(
     'POST',
     '/api/trips',
@@ -112,7 +156,7 @@ export async function offerFlow(t: TestContext, realShipments: boolean, store?: 
   const matches = await api.call('GET', `/api/shipments/${shipment.body.id}/matches`, undefined, sender);
   assert.equal(matches.body[0].tripId, trip.body.id);
   assert.equal(matches.body[0].driverName, 'surucu Deneme');
-  assert.equal(JSON.stringify(matches.body).includes('0000000000'), false);
+  assert.equal(JSON.stringify(matches.body).includes('05000000000'), false);
   const offer = await api.call('POST', `/api/shipments/${shipment.body.id}/offers`, { tripId: trip.body.id }, sender);
   assert.equal(offer.body.status, 'pending');
   assert.equal(offer.body.counterpart.phone, undefined);

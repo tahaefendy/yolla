@@ -50,24 +50,23 @@ export function PhotoInput({ shipmentId, token, replace, reload }: { shipmentId:
 }
 
 /** Fotoğraf oturum anahtarıyla alınır; adresi paylaşılabilir bir bağlantı değildir. */
-export function PhotoView({ shipmentId, token }: { shipmentId: string; token: string }) {
+export function BlobPhoto({ path, token, show, alt }: { path: string; token: string; show: string; alt: string }) {
   const [url, setUrl] = useState('');
   const { busy, error, run } = useAction();
   useEffect(() => () => URL.revokeObjectURL(url), [url]);
 
   return url ? (
-    <img className="photo" src={url} alt="Gönderi fotoğrafı" />
+    <img className="photo" src={url} alt={alt} />
   ) : (
     <div>
-      <button
-        type="button"
-        className="link"
-        disabled={busy}
-        onClick={() => run(async () => setUrl(URL.createObjectURL(await apiBlob(`/shipments/${shipmentId}/photo`, token))))}
-      >
-        Fotoğrafı göster
+      <button type="button" className="link" disabled={busy} onClick={() => run(async () => setUrl(URL.createObjectURL(await apiBlob(path, token))))}>
+        {show}
       </button>
       <ErrorText message={error} />
     </div>
   );
+}
+
+export function PhotoView({ shipmentId, token }: { shipmentId: string; token: string }) {
+  return <BlobPhoto path={`/shipments/${shipmentId}/photo`} token={token} show="Fotoğrafı göster" alt="Gönderi fotoğrafı" />;
 }

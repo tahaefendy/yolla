@@ -1,7 +1,8 @@
 ---
 name: kontrolcu
 description: Gemini'nin değiştirdiği kodu inceleyen denetçi; gemini-isci dosya değiştirdikten sonra use proactively. Dosya değiştirmez, "ONAY" veya "SORUN VAR" döndürür.
-model: sonnet
+model: claude-sonnet-5-5
+effort: medium
 tools: Bash, Read, Grep, Glob
 ---
 

@@ -14,7 +14,6 @@ const empty = {
   nationalId: '',
   serialNo: '',
   birthDate: '',
-  consent: false,
   licenseNumber: '',
   licenseClass: '',
   issuedAt: '',
@@ -22,25 +21,56 @@ const empty = {
   front: '',
   back: '',
   selfie: {} as Selfie,
-  biometricConsent: false,
 };
+
+const PARTS = ['identity', 'license', 'selfie'] as const;
+export type Part = (typeof PARTS)[number];
+
+/** Gönderimden önce alınacak onaylar. `payload` yalnızca hepsi kabul edildikten sonra gönderilir. */
+export const identityConsents = (driver: boolean) => [
+  { title: 'Kimlik bilgilerinin işlenmesi', text: 'Kimlik bilgilerimin doğrulama ve olası yasal bildirim için işlenmesini kabul ediyorum (taslak metin).' },
+  ...(driver
+    ? [{ title: 'Yüz görüntüleri için açık rıza', text: 'Yüz görüntülerimin kimlik doğrulaması için işlenmesine ayrıca açık rıza veriyorum (taslak metin).' }]
+    : []),
+];
 
 /** Kimlik bilgileri yalnızca bellekte tutulur; tarayıcı deposuna yazılmaz. */
 export function useIdentity() {
   const [value, setValue] = useState(empty);
   const set = (patch: Partial<typeof empty>) => setValue((v) => ({ ...v, ...patch }));
 
+  /** Bir bölümün ilk eksiği; tamamsa boş metin. Kayıt sihirbazı adım adım bunu sorar. */
+  function missing(part: Part): string {
+    const v = value;
+    const checks: [unknown, string][] =
+      part === 'identity'
+        ? [
+            [v.firstName.trim() && v.lastName.trim(), 'Adınızı ve soyadınızı yazın.'],
+            [/^[1-9]\d{10}$/.test(v.nationalId), 'T.C. kimlik numarası 11 rakam olmalı.'],
+            [/^[A-Z]\d{2}[A-Z]\d{5}$/.test(v.serialNo), 'Kimlik seri numarasını kartınızdaki gibi yazın (örnek biçim: A12B34567).'],
+            [v.birthDate.length === 10, 'Doğum tarihinizi seçin.'],
+          ]
+        : part === 'license'
+          ? [
+              [v.licenseNumber.length >= 5, 'Sürücü belgesi numarasını yazın.'],
+              [v.licenseClass, 'Sürücü belgesi sınıfını seçin.'],
+              [v.issuedAt.length === 10, 'Belgenin veriliş tarihini seçin.'],
+              [v.expiresAt.length === 10, 'Belgenin son geçerlilik tarihini seçin.'],
+              [v.front && v.back, 'Sürücü belgesinin ön ve arka yüz fotoğrafını ekleyin.'],
+            ]
+          : [
+              [POSES.every((p) => v.selfie[p.key]), 'Selfie çekimini tamamlayın.'],
+            ];
+    return checks.find(([ok]) => !ok)?.[1] ?? '';
+  }
+
   /** Eksik varsa hata verir; yoksa API'ye gidecek nesneyi döner. */
   function payload(driver: boolean) {
     const v = value;
-    const need = (ok: unknown, message: string) => {
-      if (!ok) throw new Error(message);
-    };
-    need(v.firstName.trim() && v.lastName.trim(), 'Adınızı ve soyadınızı yazın.');
-    need(/^[1-9]\d{10}$/.test(v.nationalId), 'T.C. kimlik numarası 11 rakam olmalı.');
-    need(/^[A-Z]\d{2}[A-Z]\d{5}$/.test(v.serialNo), 'Kimlik seri numarasını kartınızdaki gibi yazın (örnek biçim: A12B34567).');
-    need(v.birthDate.length === 10, 'Doğum tarihinizi seçin.');
-    need(v.consent, 'Kimlik bilgilerinin işlenmesine onay verin.');
+    for (const part of driver ? PARTS : (['identity'] as const)) {
+      const lack = missing(part);
+      if (lack) throw new Error(lack);
+    }
     const base = {
       firstName: v.firstName,
       lastName: v.lastName,
@@ -50,13 +80,6 @@ export function useIdentity() {
       consent: true,
     };
     if (!driver) return base;
-    need(v.licenseNumber.length >= 5, 'Sürücü belgesi numarasını yazın.');
-    need(v.licenseClass, 'Sürücü belgesi sınıfını seçin.');
-    need(v.issuedAt.length === 10, 'Belgenin veriliş tarihini seçin.');
-    need(v.expiresAt.length === 10, 'Belgenin son geçerlilik tarihini seçin.');
-    need(v.front && v.back, 'Sürücü belgesinin ön ve arka yüz fotoğrafını ekleyin.');
-    need(POSES.every((p) => v.selfie[p.key]), 'Selfie çekimini tamamlayın.');
-    need(v.biometricConsent, 'Selfie görüntülerinin işlenmesine onay verin.');
     return {
       ...base,
       license: { number: v.licenseNumber, class: v.licenseClass, issuedAt: v.issuedAt, expiresAt: v.expiresAt, front: v.front, back: v.back },
@@ -65,7 +88,7 @@ export function useIdentity() {
     };
   }
 
-  return { value, set, payload };
+  return { value, set, payload, missing };
 }
 
 /** Gün, ay, yıl listeleri: doğum ve belge tarihleri için takvimden hızlıdır. */
@@ -127,7 +150,9 @@ function DocumentPhoto({ label, value, onChange }: { label: string; value: strin
   );
 }
 
-export default function IdentityFields({ model, driver }: { model: ReturnType<typeof useIdentity>; driver: boolean }) {
+/** Tümünü veya `part` ile tek bölümü gösterir. Adımlar arasında bölümler gizlenir, silinmez; girilenler kaybolmaz. */
+export default function IdentityFields({ model, driver, part }: { model: ReturnType<typeof useIdentity>; driver: boolean; part?: Part }) {
+  const show = (p: Part) => !part || part === p;
   const { value: v, set } = model;
   const year = new Date().getFullYear();
   const text = (label: string, key: 'firstName' | 'lastName' | 'nationalId' | 'serialNo' | 'licenseNumber', props: React.InputHTMLAttributes<HTMLInputElement>, clean = (s: string) => s) => (
@@ -140,7 +165,8 @@ export default function IdentityFields({ model, driver }: { model: ReturnType<ty
 
   return (
     <>
-      <h2>Kimlik bilgileri</h2>
+      <div className="id-part" hidden={!show('identity')}>
+      {!part && <h2>Kimlik bilgileri</h2>}
       <p className="muted">Bilgiler şifreli saklanır, yalnızca yönetici görür. Yasaklı madde gibi bir olayda avukatlara ve yetkili birimlere iletilebilir.</p>
       <div className="grid">
         {text('Ad', 'firstName', { maxLength: 50, autoComplete: 'given-name' })}
@@ -149,14 +175,12 @@ export default function IdentityFields({ model, driver }: { model: ReturnType<ty
         {text('Kimlik seri no', 'serialNo', { maxLength: 9, autoComplete: 'off', placeholder: 'A12B34567' }, upper)}
       </div>
       <DateSelect label="Doğum tarihi" from={year - 100} to={year - 18} onChange={(birthDate) => set({ birthDate })} />
-      <label className="inline">
-        <input type="checkbox" checked={v.consent} onChange={(e) => set({ consent: e.target.checked })} />
-        Kimlik bilgilerimin doğrulama ve olası yasal bildirim için işlenmesini kabul ediyorum (taslak metin).
-      </label>
+      </div>
 
       {driver && (
         <>
-          <h2>Sürücü belgesi</h2>
+          <div className="id-part" hidden={!show('license')}>
+          {!part && <h2>Sürücü belgesi</h2>}
           <div className="grid">
             {text('Belge no', 'licenseNumber', { maxLength: 12, autoComplete: 'off' }, upper)}
             <label>
@@ -177,11 +201,10 @@ export default function IdentityFields({ model, driver }: { model: ReturnType<ty
             <DocumentPhoto label="Belgenin ön yüzü" value={v.front} onChange={(front) => set({ front })} />
             <DocumentPhoto label="Belgenin arka yüzü" value={v.back} onChange={(back) => set({ back })} />
           </div>
+          </div>
+          <div className="id-part" hidden={!show('selfie')}>
           <SelfieCapture value={v.selfie} onChange={(selfie) => set({ selfie })} />
-          <label className="inline">
-            <input type="checkbox" checked={v.biometricConsent} onChange={(e) => set({ biometricConsent: e.target.checked })} />
-            Yüz görüntülerimin kimlik doğrulaması için işlenmesine ayrıca açık rıza veriyorum (taslak metin).
-          </label>
+          </div>
         </>
       )}
     </>

@@ -1,7 +1,10 @@
 import { useState } from 'react';
-import { Image } from 'react-native';
-import { api, API_URL, place, when, type Offer } from './api';
-import { Button, Card, Confirm, Input, T, useAction } from './ui';
+import { Image, View } from 'react-native';
+import { TRUST } from '../../../packages/core/src/trust.ts';
+import { api, API_URL, formatTL, place, when, type Offer } from './api';
+import { RiskWarning, trustText } from './info';
+import { takePhoto } from './photo';
+import { Button, Card, Chip, Confirm, Input, styles, T, useAction } from './ui';
 
 const STATUS: Record<Offer['status'], string> = {
   pending: 'Sürücü yanıtı bekleniyor',
@@ -11,6 +14,8 @@ const STATUS: Record<Offer['status'], string> = {
   delivered: 'Teslim edildi',
   cancelled: 'İptal edildi',
 };
+
+const ESCROW = { held: 'bloke edildi', paid: 'sürücüye aktarıldı', refunded: 'göndericiye iade edildi' };
 
 interface Props {
   offer: Offer;
@@ -26,7 +31,11 @@ export default function OfferCard({ offer, token, realShipments, reload }: Props
   const [code, setCode] = useState('');
   const [photo, setPhoto] = useState(false);
   const [note, setNote] = useState('');
+  const [proof, setProof] = useState<'pickup' | 'delivery' | null>(null);
+  const [score, setScore] = useState(0);
+  const [comment, setComment] = useState('');
   const driver = offer.side === 'driver';
+  const initiator = offer.initiator ?? 'sender';
   const live = offer.status === 'pending' || offer.status === 'accepted' || offer.status === 'delivered';
 
   const act = (path: string, body: unknown, done = '') =>
@@ -40,9 +49,22 @@ export default function OfferCard({ offer, token, realShipments, reload }: Props
       }
     });
 
+  const lastMinute = Date.parse(offer.match.pickupAt) - Date.now() < TRUST.lateCancelHours * 3_600_000;
+  const withPhoto = (path: 'pickup' | 'deliver', source: 'camera' | 'library') =>
+    run(async () => {
+      if (path === 'deliver' && !/^\d{6}$/.test(code)) throw new Error('6 haneli teslim kodunu yazın.');
+      const data = await takePhoto(source);
+      if (!data) return;
+      try {
+        await api(`/offers/${offer.id}/${path}`, path === 'deliver' ? { code, data } : { data }, token);
+      } finally {
+        await reload();
+      }
+    });
+
   return (
     <Card>
-      <T muted>{STATUS[offer.status]}</T>
+      <T muted>{offer.status === 'pending' && initiator === 'driver' ? 'Gönderici yanıtı bekleniyor' : STATUS[offer.status]}</T>
       <T title>
         {place(offer.shipment.pickup)} → {place(offer.shipment.dropoff)}
       </T>
@@ -52,6 +74,19 @@ export default function OfferCard({ offer, token, realShipments, reload }: Props
       <T muted>
         Puan {offer.match.score}/100 · sapma {offer.match.detourKm} km · tahmini alım {when(offer.match.pickupAt)}
       </T>
+      <T muted>
+        Yolculuk: {[offer.trip.origin, ...offer.trip.stops, offer.trip.destination].map(place).join(' → ')}
+      </T>
+      {offer.escrow ? (
+        <T>
+          Taşıma ücreti: {formatTL(offer.escrow.amount)} · {ESCROW[offer.escrow.status]}
+          {offer.escrow.note ? ` · ${offer.escrow.note}` : ''}
+        </T>
+      ) : offer.shipment.fee ? (
+        <T>Taşıma ücreti: {formatTL(offer.shipment.fee.amount)}</T>
+      ) : null}
+      {driver && (offer.status === 'pending' || offer.status === 'accepted') ? <RiskWarning text={offer.shipment.description} /> : null}
+      <T muted>{trustText(offer.counterpart.trust, !driver)}</T>
       <T>
         {driver ? 'Gönderici' : 'Sürücü'}: {offer.counterpart.name}
         {offer.counterpart.phone ? ` · ${offer.counterpart.phone} · ${offer.counterpart.email}` : ''}
@@ -72,23 +107,76 @@ export default function OfferCard({ offer, token, realShipments, reload }: Props
         )
       ) : null}
 
-      {driver && offer.status === 'pending' && (
+      {offer.side !== initiator && offer.status === 'pending' && (
         <>
           <Button label="Kabul et" disabled={busy} onPress={() => act('decision', { accept: true })} />
           <Button secondary label="Reddet" disabled={busy} onPress={() => act('decision', { accept: false })} />
         </>
       )}
-      {driver && offer.status === 'accepted' && (
+      {(['pickup', 'delivery'] as const).map((kind) =>
+        offer.proofs[kind] ? (
+          proof === kind ? (
+            <Image
+              key={kind}
+              accessibilityLabel={kind === 'pickup' ? 'Alım fotoğrafı' : 'Teslim fotoğrafı'}
+              source={{ uri: `${API_URL}/api/offers/${offer.id}/proofs/${kind}`, headers: { authorization: `Bearer ${token}` } }}
+              style={{ width: '100%', height: 220 }}
+              resizeMode="contain"
+            />
+          ) : (
+            <Button key={kind} secondary label={kind === 'pickup' ? 'Alım fotoğrafını göster' : 'Teslim fotoğrafını göster'} onPress={() => setProof(kind)} />
+          )
+        ) : null,
+      )}
+      {driver && offer.status === 'accepted' && realShipments && !offer.pickedUpAt && (
         <>
-          {realShipments && (
-            <>
-              <Input label="Alıcının verdiği teslim kodu" value={code} onChangeText={setCode} keyboardType="number-pad" maxLength={6} />
-              <Button label="Teslimi onayla" disabled={busy} onPress={() => act('deliver', { code })} />
-            </>
-          )}
-          <Confirm label="Paketi görüp reddet" effect="Kabul geri alınır." disabled={busy} onConfirm={() => act('refuse', {})} />
+          <T muted>Paketi açık halde gördükten sonra fotoğraflayın. Teslim aldıktan sonra iptali yalnızca yönetici yapar.</T>
+          <Button label="Fotoğraf çekip teslim al" disabled={busy} onPress={() => withPhoto('pickup', 'camera')} />
+          <Button secondary label="Galeriden seçip teslim al" disabled={busy} onPress={() => withPhoto('pickup', 'library')} />
         </>
       )}
+      {driver && offer.status === 'accepted' && realShipments && offer.pickedUpAt && (
+        <>
+          <Input label="Alıcının verdiği teslim kodu" value={code} onChangeText={setCode} keyboardType="number-pad" maxLength={6} />
+          <Button label="Teslim fotoğrafı çekip onayla" disabled={busy} onPress={() => withPhoto('deliver', 'camera')} />
+          <Button secondary label="Galeriden seçip onayla" disabled={busy} onPress={() => withPhoto('deliver', 'library')} />
+        </>
+      )}
+      {driver && offer.status === 'accepted' && !offer.pickedUpAt && (
+        <Confirm
+          label="Paketi görüp reddet"
+          effect={
+            lastMinute
+              ? `Alıma ${TRUST.lateCancelHours} saatten az kaldı: güven puanınız etkilenir. Para kesilmez.`
+              : 'Kabul geri alınır; bloke ücret varsa göndericiye döner.'
+          }
+          disabled={busy}
+          onConfirm={() => act('refuse', {})}
+        />
+      )}
+      {offer.theirRating ? (
+        <T>
+          Size verilen puan: {offer.theirRating.score}/5{offer.theirRating.comment ? ` · ${offer.theirRating.comment}` : ''}
+        </T>
+      ) : null}
+      {offer.myRating ? (
+        <T muted>Verdiğiniz puan: {offer.myRating.score}/5</T>
+      ) : offer.status === 'delivered' ? (
+        <>
+          <T>{driver ? 'Göndericiyi' : 'Sürücüyü'} puanlayın (bir kez, değiştirilemez)</T>
+          <View style={styles.row}>
+            {[1, 2, 3, 4, 5].map((n) => (
+              <Chip key={n} label={`${n} ★`} on={score === n} onPress={() => setScore(n)} />
+            ))}
+          </View>
+          <Input label="Yorum (isteğe bağlı)" value={comment} onChangeText={setComment} multiline maxLength={500} autoCapitalize="sentences" />
+          <Button
+            label="Puanı gönder"
+            disabled={busy || !score}
+            onPress={() => act('rating', { score, ...(comment.trim() ? { comment: comment.trim() } : {}) })}
+          />
+        </>
+      ) : null}
 
       <Button secondary label={more ? 'Kapat' : 'Sorun bildir veya engelle'} onPress={() => setMore(!more)} />
       {more && (

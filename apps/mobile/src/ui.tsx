@@ -106,16 +106,17 @@ export function Input({ label, ...props }: TextInputProps & { label: string }) {
   );
 }
 
-export function Chip({ label, on, onPress, solid }: { label: string; on: boolean; onPress: () => void; solid?: boolean }) {
+export function Chip({ label, sub, on, onPress, solid }: { label: string; sub?: string; on: boolean; onPress: () => void; solid?: boolean }) {
   const c = useColors();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected: on }}
       onPress={onPress}
-      style={[styles.chip, { borderColor: on ? c.accent : c.field, borderWidth: on ? 2 : 1, backgroundColor: on ? (solid ? c.accent : c.surface) : c.bg }]}
+      style={[styles.chip, sub ? styles.chipTall : null, { borderColor: on ? c.accent : c.field, borderWidth: on ? 2 : 1, backgroundColor: on ? (solid ? c.accent : c.surface) : c.bg }]}
     >
-      <Text style={{ color: on && solid ? c.onAccent : c.text, fontWeight: on ? '700' : '400' }}>{label}</Text>
+      <Text style={{ color: on && solid ? c.onAccent : c.text, fontWeight: on ? '700' : '400', textAlign: sub ? 'center' : 'auto' }}>{label}</Text>
+      {sub ? <Text style={{ color: on && solid ? c.onAccent : c.muted, fontSize: 12, textAlign: 'center' }}>{sub}</Text> : null}
     </Pressable>
   );
 }
@@ -170,6 +171,9 @@ export const styles = StyleSheet.create({
   input: { borderWidth: 1, borderColor: colors.field, borderRadius: 12, backgroundColor: colors.bg, minHeight: 48, paddingVertical: 8, paddingHorizontal: 12, justifyContent: 'center', fontSize: 15 },
   chip: { borderRadius: 999, minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 },
   row: { gap: 8, flexDirection: 'row' },
+  chipTall: { flexGrow: 1, borderRadius: 16, paddingVertical: 8, paddingHorizontal: 8, alignItems: 'center' },
+  pairs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  pair: { flexBasis: '45%', flexGrow: 1 },
   gap: { gap: 16 },
   page: { paddingHorizontal: '5%', paddingVertical: 16, gap: 16, paddingBottom: 48 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },

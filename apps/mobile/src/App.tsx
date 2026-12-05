@@ -22,7 +22,7 @@ const TAB_LABEL: Record<Tab, string> = { sender: 'Gönderici', driver: 'Sürüc�
 
 const verificationText = (me: Me) =>
   me.verification === 'pending'
-    ? 'Kimlik başvurunuz inceleniyor. Onaylanınca ilan ekleyebilirsiniz.'
+    ? 'Hesabınız yönetici onayı bekliyor. Onaylanana kadar ilan ekleyemez, teklif gönderemez veya kabul edemezsiniz.'
     : me.verification === 'rejected'
       ? `Kimlik başvurunuz reddedildi: ${me.verificationNote}`
       : me.verification === 'approved'

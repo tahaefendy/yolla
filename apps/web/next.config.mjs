@@ -9,7 +9,8 @@ export default {
       { key: 'X-Frame-Options', value: 'DENY' },
       // OpenStreetMap karoları kaynak adresi (yalnızca alan adı) ister.
       { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-      { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=()' },
+      // Konum yalnızca kendi sayfalarımızda: sürücünün açıkça başlattığı canlı takip için.
+      { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=(self)' },
     ];
     // Geliştirme sunucusu eval ve websocket kullandığı için CSP yalnızca yayında.
     if (process.env.NODE_ENV === 'production') {

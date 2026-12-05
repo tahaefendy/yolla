@@ -1,3 +1,5 @@
+import type { Fee } from './pricing.ts';
+
 export interface Point {
   lat: number;
   lon: number;
@@ -33,4 +35,6 @@ export interface Shipment {
   prohibitedDeclaration: boolean;
   status: 'open' | 'matched' | 'delivered' | 'cancelled';
   photoId?: string;
+  /** İlan açılırken hesaplanan taşıma ücreti (bkz. pricing.ts). Eski kayıtlarda yok. */
+  fee?: Fee;
 }

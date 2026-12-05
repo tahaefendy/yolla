@@ -1,4 +1,4 @@
-import type { Point } from '@yolla/core';
+import { emailProblem, normalizePhone, PHONE_PROBLEM, type Point } from '@yolla/core';
 
 export class HttpError extends Error {
   status: number;
@@ -20,6 +20,21 @@ export function str(v: unknown, field: string, max = 200, min = 1): string {
 export function email(v: unknown): string {
   const s = str(v, 'email', 254).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) throw bad('email');
+  return s;
+}
+
+/** Yeni yazılan adres (kayıt, e-posta değişikliği): izinli sağlayıcı, "+" yok. Giriş ve sıfırlama `email` kullanır. */
+export function newEmail(v: unknown): string {
+  const s = email(v);
+  const problem = emailProblem(s);
+  if (problem) throw new HttpError(400, problem);
+  return s;
+}
+
+/** Türkiye cep numarası; tek biçimde (05XXXXXXXXX) saklanır. */
+export function phoneNumber(v: unknown): string {
+  const s = normalizePhone(str(v, 'phone', 25));
+  if (!s) throw new HttpError(400, PHONE_PROBLEM);
   return s;
 }
 

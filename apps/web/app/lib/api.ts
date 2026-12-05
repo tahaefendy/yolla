@@ -1,7 +1,11 @@
 import type { Match } from '../../../../packages/core/src/matching.ts';
+import type { Fee } from '../../../../packages/core/src/pricing.ts';
+import type { SizeId } from '../../../../packages/core/src/pricing.ts';
+import type { TrustLevel, TrustSummary } from '../../../../packages/core/src/trust.ts';
 import type { Point, Shipment, Trip } from '../../../../packages/core/src/types.ts';
+import type { Vehicle, VehicleType } from '../../../../packages/core/src/vehicles.ts';
 
-export type { Match, Point, Shipment, Trip };
+export type { Fee, Match, Point, Shipment, Trip, TrustSummary, Vehicle, VehicleType };
 
 export interface User {
   id: string;
@@ -11,6 +15,7 @@ export interface User {
   verification: 'none' | 'pending' | 'approved' | 'rejected';
   verificationNote?: string;
   licenseExpired: boolean;
+  vehicle?: Vehicle;
 }
 
 export interface Session {
@@ -18,9 +23,55 @@ export interface Session {
   user: User;
 }
 
-type TripSummary = Pick<Trip, 'origin' | 'destination' | 'departAt'>;
+type TripSummary = Pick<Trip, 'origin' | 'stops' | 'destination' | 'departAt'>;
 
-export type RankedMatch = Match & { trip: TripSummary; driverName: string };
+/** Güven özeti ve son yorumlar (yazan kişi gösterilmez). */
+export type Trust = TrustSummary & { comments: { score: number; comment: string; at: string }[] };
+
+export type RankedMatch = Match & { trip: TripSummary; driverName: string; driverTrust: Trust; vehicle?: VehicleType };
+
+/** Sürücünün yolculuğuna uyan açık gönderi. Alım ve teslim yeri il / ilçe düzeyindedir. */
+export type DriverMatch = Match & {
+  shipment: Pick<Shipment, 'pickup' | 'dropoff' | 'pickupFrom' | 'pickupTo' | 'deliverBy' | 'weightKg' | 'volumeLiters' | 'description' | 'fee'>;
+  senderName: string;
+  senderTrust: Trust;
+};
+
+interface Suggestion {
+  trust: TrustLevel;
+  detourKm: number;
+  onRoute: boolean;
+  onDate: boolean;
+  size: SizeId;
+}
+
+/** Girişsiz öneri: yalnızca il / ilçe, gün, boyut, ücret ve güven seviyesi. */
+export type TripSuggestion = Suggestion & { route: Point[]; date: string };
+export type ShipmentSuggestion = Suggestion & { pickup: Point; dropoff: Point; pickupFrom: string; pickupTo: string; deliverBy: string; fee?: number };
+
+export interface Suggestions {
+  results: (TripSuggestion | ShipmentSuggestion)[];
+  /** partial: bazı yollar alınamadı · none: yol sunucusu yok */
+  roads: 'ok' | 'partial' | 'none';
+}
+
+export interface Escrow {
+  amount: number;
+  status: 'held' | 'paid' | 'refunded';
+  note?: string;
+}
+
+export interface Position {
+  lat: number;
+  lon: number;
+  at: string;
+}
+
+export interface OwnRating {
+  score: number;
+  comment?: string;
+  hidden?: boolean;
+}
 
 export interface Offer {
   id: string;
@@ -29,10 +80,37 @@ export interface Offer {
   match: Match;
   status: 'pending' | 'accepted' | 'rejected' | 'refused_on_sight' | 'delivered' | 'cancelled';
   side: 'driver' | 'sender';
+  /** Teklifi gönderen taraf; kabul veya ret karşı taraftadır. */
+  initiator: 'driver' | 'sender';
   trip: TripSummary;
-  shipment: Pick<Shipment, 'pickup' | 'dropoff' | 'weightKg' | 'volumeLiters' | 'description'> & { hasPhoto: boolean };
-  counterpart: { id: string; name: string; email?: string; phone?: string };
+  shipment: Pick<Shipment, 'pickup' | 'dropoff' | 'weightKg' | 'volumeLiters' | 'description' | 'fee'> & { hasPhoto: boolean };
+  counterpart: { id: string; name: string; trust: Trust; vehicle?: VehicleType; email?: string; phone?: string };
   deliveryCode?: string;
+  escrow?: Escrow;
+  proofs: { pickup: boolean; delivery: boolean };
+  pickedUpAt?: string;
+  tracking?: { startedAt: string; position?: Position };
+  shareLink?: { createdAt: string; expiresAt: string };
+  lateCancel?: boolean;
+  myRating?: OwnRating;
+  theirRating?: Omit<OwnRating, 'hidden'>;
+}
+
+export interface Notice {
+  id: string;
+  title: string;
+  text: string;
+  at: string;
+  read: boolean;
+}
+
+export interface Alarm {
+  id: string;
+  kind: 'trips' | 'shipments';
+  from: Point;
+  to: Point;
+  maxDetourKm: number;
+  createdAt: string;
 }
 
 export class ApiError extends Error {
@@ -67,11 +145,26 @@ const REASONS: Record<string, string> = {
   over_weight: 'kalan ağırlık kapasitesi yetmiyor',
   over_volume: 'kalan hacim yetmiyor',
   over_detour: 'sapma sınırı aşılıyor',
+  wrong_direction: 'güzergâhın ters yönünde',
   pickup_window: 'alım zaman aralığı tutmuyor',
   deadline: 'son teslim zamanına yetişmiyor',
 };
 
-export async function api<T>(path: string, body?: unknown, token?: string): Promise<T> {
+/** Süren POST istekleri: çift tıklama veya yinelenen çağrı ikinci istek göndermez, aynı sonucu bekler. */
+const inFlight = new Map<string, Promise<unknown>>();
+
+export function api<T>(path: string, body?: unknown, token?: string): Promise<T> {
+  if (body === undefined) return send<T>(path, body, token);
+  const key = JSON.stringify([path, body, token]);
+  let pending = inFlight.get(key) as Promise<T> | undefined;
+  if (!pending) {
+    pending = send<T>(path, body, token).finally(() => inFlight.delete(key));
+    inFlight.set(key, pending);
+  }
+  return pending;
+}
+
+async function send<T>(path: string, body?: unknown, token?: string): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`/api${path}`, {

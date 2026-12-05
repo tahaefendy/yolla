@@ -1,16 +1,23 @@
 import { randomUUID } from 'node:crypto';
-import type { RoadProvider, RoutingProvider, Shipment, Trip } from '@yolla/core';
+import { computeTrust, TRUST, type RoadProvider, type RoutingProvider, type Shipment, type Trip } from '@yolla/core';
 import type { Blobs } from './blobs.ts';
-import { vault, type Registry } from './identity.ts';
+import { createEscrow } from './escrow.ts';
+import { sameIdentity, vault, type IdentityKeys, type Registry } from './identity.ts';
 import type { Notifier } from './notify.ts';
+import type { PaymentProvider } from './payments.ts';
+import { createRoads } from './roads.ts';
+import type { RepeatWindows } from './security.ts';
 import type { Offer, Role, Store, User } from './store.ts';
 import { HttpError } from './validate.ts';
+import { createWallet } from './wallet.ts';
 
 export interface Config {
   devMode: boolean;
   /** İzinler tamamlanana kadar false: iletişim paylaşımı ve teslim kapalı. */
   realShipments: boolean;
   adminEmail?: string;
+  /** Yalnızca geliştirme: aramada uyan sahte test kayıtları üretilir (bkz. demo.ts). */
+  demoSupply?: boolean;
   /** Yalnızca önünde güvenilen bir ters vekil varken true. */
   trustProxy?: boolean;
 }
@@ -18,14 +25,20 @@ export interface Config {
 export interface Deps {
   store: Store;
   routing: RoutingProvider;
-  /** Haritadaki yol çizimi; yol sunucusu yoksa boş. */
+  /** Yol çizgisi (harita ve yol üzerinde eşleştirme); yol sunucusu yoksa boş. */
   road?: RoadProvider;
+  /** Yol sunucusuna ardışık istekler arasındaki en kısa süre (paylaşılan deneme sunucusu için). */
+  roadIntervalMs?: number;
   config: Config;
   notifier: Notifier;
   blobs: Blobs;
   /** Kimlik verisi için 32 baytlık şifreleme anahtarı. */
   dataKey: Buffer;
   registry: Registry;
+  /** Bakiye yükleme sağlayıcısı; yoksa yükleme kapalıdır. Test sağlayıcısı yalnızca devMode'da kabul edilir. */
+  payments?: PaymentProvider;
+  /** Aynı isteğin kopyalarını reddetme süreleri (varsayılan açık). false yalnızca testlerde. */
+  repeatGuard?: RepeatWindows | false;
 }
 
 export type Body = Record<string, unknown>;
@@ -35,10 +48,14 @@ export interface Request {
   query: URLSearchParams;
   user: User | null;
   token: string | null;
+  /** Hız sınırları için istemci adresi. */
+  ip: string;
 }
 export type Handler = (c: Request) => Promise<unknown> | unknown;
 export interface RouteOptions {
   maxBody?: number;
+  /** Veri değiştirmeyen POST: depoya yazılmaz. */
+  readOnly?: boolean;
 }
 export type Register = (
   method: 'GET' | 'POST',
@@ -59,12 +76,28 @@ export class Binary {
 }
 
 export const MAX_ATTEMPTS = 5;
+/** Kullanıcı başına saklanan uygulama içi bildirim sayısı. */
+const MAX_NOTIFICATIONS = 100;
 
 export function createContext(deps: Deps) {
   const db = deps.store.data;
+  const v = vault(deps.dataKey);
 
-  const log = (userId: string | null, action: string, target: string) =>
-    void db.audit.push({ id: randomUUID(), at: new Date().toISOString(), userId, action, target });
+  // Seri no özeti eklenmeden önceki kayıtlar: şifreli kimlikten bir kez hesaplanır,
+  // sonraki kayıtta depoya yazılır. Anahtar uyuşmazsa kayıt olduğu gibi kalır.
+  let unreadable = 0;
+  for (const u of db.users) {
+    if (!u.identity || u.identity.serialFingerprint) continue;
+    try {
+      u.identity.serialFingerprint = v.serialFingerprint(v.openPerson(u.identity.sealed).serialNo);
+    } catch {
+      unreadable++;
+    }
+  }
+  if (unreadable) console.error(`${unreadable} kimlik kaydının seri no özeti hesaplanamadı (veri anahtarı farklı olabilir)`);
+
+  const log = (userId: string | null, action: string, target: string, note?: string) =>
+    void db.audit.push({ id: randomUUID(), at: new Date().toISOString(), userId, action, target, ...(note ? { note } : {}) });
 
   const userById = (id: string) => db.users.find((u) => u.id === id);
   /** Askıdaki ve silinmiş hesaplar eşleşmeye giremez. */
@@ -72,6 +105,25 @@ export function createContext(deps: Deps) {
     const u = userById(id);
     return !u || Boolean(u.suspended || u.deletedAt);
   };
+
+  /**
+   * Bir T.C. kimlik no / seri no'yu "tutan" hesap. Yalnızca e-postası doğrulanmış,
+   * silinmemiş ve başvurusu bekleyen ya da onaylı hesaplar tutar:
+   * - Doğrulanmamış (48 saatlik) kayıtlar tutmaz; yoksa başkasının kimliği atılabilir
+   *   e-postalarla kilitlenebilirdi. Çakışma e-posta doğrulanırken yeniden denetlenir.
+   * - Reddedilen başvuru tutmaz (ör. yönetici sahte başvuruyu reddettiyse gerçek sahibi kaydolabilsin).
+   * - Nüfus kaydıyla uyuşmayan bekleyen başvuru tutmaz: onaylanamaz, yalnızca reddedilebilir;
+   *   başkasının numarasını yanlış adla girerek gerçek sahibini kilitleyemesin.
+   * - Askıdaki hesap tutar: askıya alınan kişi yeni hesapla geri dönemesin.
+   * - Silinen hesap tutmaz: saklanan şifreli kimlik yalnızca şikayet incelemesi içindir,
+   *   yeniden kaydı engellemek için değil; teklifi olmayan hesapta zaten hiç kimlik kalmaz.
+   */
+  const holdsIdentity = (u: User) =>
+    u.verified &&
+    !u.deletedAt &&
+    (u.identity?.status === 'approved' || (u.identity?.status === 'pending' && u.identity.registry !== 'mismatch'));
+  const identityHolder = (keys: IdentityKeys, exceptId?: string) =>
+    db.users.find((u) => u.id !== exceptId && holdsIdentity(u) && sameIdentity(keys, u.identity!));
 
   const licenseExpired = (u: User) =>
     Boolean(u.identity?.licenseExpiresAt && u.identity.licenseExpiresAt <= new Date().toISOString().slice(0, 10));
@@ -96,6 +148,7 @@ export function createContext(deps: Deps) {
     verification: u.identity?.status ?? ('none' as const),
     verificationNote: u.identity?.status === 'rejected' ? u.identity.review?.note : undefined,
     licenseExpired: licenseExpired(u),
+    ...(u.vehicle ? { vehicle: u.vehicle } : {}),
   });
 
   const parties = (o: Offer) => ({
@@ -139,34 +192,144 @@ export function createContext(deps: Deps) {
         { kg: 0, liters: 0 },
       );
 
-  /** Bildirim isteği bekletmez; metinlere iletişim bilgisi veya kod konmaz. */
+  /** Yalnızca uygulama içi bildirim. Metinlere iletişim bilgisi, kod veya bağlantı anahtarı konmaz. */
+  const inApp = (userId: string, title: string, text: string, ref?: string) => {
+    const u = userById(userId);
+    if (!u || u.deletedAt) return;
+    if (ref && db.notifications.some((n) => n.userId === userId && n.ref === ref && n.title === title && !n.readAt)) return;
+    db.notifications.push({ id: randomUUID(), userId, title, text, at: new Date().toISOString(), ...(ref ? { ref } : {}) });
+    const mine = db.notifications.filter((n) => n.userId === userId);
+    if (mine.length > MAX_NOTIFICATIONS) {
+      const old = new Set(mine.slice(0, mine.length - MAX_NOTIFICATIONS));
+      db.notifications = db.notifications.filter((n) => !old.has(n));
+    }
+  };
+
+  /** Uygulama içi bildirim ve e-posta / mobil bildirim. İstek bekletilmez. */
   const notify = (userId: string, title: string, text: string) => {
     const u = userById(userId);
     if (!u || u.deletedAt) return;
+    inApp(userId, title, text);
     const failed = (e: unknown) => console.error('Bildirim gönderilemedi', e);
     deps.notifier.mail(u.email, title, text).catch(failed);
     if (u.pushTokens?.length) deps.notifier.push(u.pushTokens, title, text).catch(failed);
   };
 
-  /** Açık teklifleri kapatır; kabul edilmiş gönderi yeniden açılır. */
-  const closeOffers = (actorId: string, matches: (trip: Trip, shipment: Shipment) => boolean) => {
+  const roads = createRoads(deps.road, deps.roadIntervalMs);
+  /** Yolculuğun ara duraklarıyla birlikte yol çizgisi; alınamazsa undefined. */
+  const tripRoad = (t: Trip, waitMs?: number) => roads.path([t.origin, ...t.stops, t.destination], { waitMs });
+
+  const wallet = createWallet(db);
+  const escrow = createEscrow({ db, wallet, log, inApp, required: Boolean(deps.payments) || deps.config.realShipments });
+
+  /** Teslim alınmış, henüz teslim edilmemiş paket. */
+  const carried = (o: Offer) => o.status === 'accepted' && Boolean(o.pickedUpAt);
+
+  /** Konum paylaşımını ve takip bağlantısını siler. */
+  const stopTracking = (o: Offer) => {
+    delete o.tracking;
+    delete o.shareLink;
+  };
+
+  /**
+   * Açık teklifleri kapatır; kabul edilmiş gönderi yeniden açılır, bloke ücret tamamen iade edilir.
+   * Teslim alınmış paketin teklifi yalnızca `carried: true` (yöneticinin açık iptali) ile kapanır;
+   * aksi halde açık kalır, konum paylaşımı durur ve karar yöneticiye kalır.
+   */
+  const closeOffers = (actorId: string, matches: (trip: Trip, shipment: Shipment) => boolean, options: { carried?: boolean } = {}) => {
     for (const o of db.offers) {
       if (o.status !== 'pending' && o.status !== 'accepted') continue;
       const { trip, shipment } = parties(o);
       if (!matches(trip, shipment)) continue;
-      if (o.status === 'accepted' && shipment.status === 'matched') shipment.status = 'open';
+      const inTransit = carried(o);
+      if (inTransit && !options.carried) {
+        stopTracking(o);
+        for (const id of [trip.driverId, shipment.senderId]) {
+          if (id !== actorId) inApp(id, 'Taşıma yönetici incelemesinde', 'Teslim alınmış bir paketle ilgili karar yöneticide. Konum paylaşımı durdu.');
+        }
+        continue;
+      }
+      // Paket sürücüdeyken iptal edilen gönderi kendiliğinden yeniden eşleşmeye açılmaz.
+      if (o.status === 'accepted' && shipment.status === 'matched') shipment.status = inTransit ? 'cancelled' : 'open';
       o.status = 'cancelled';
       delete o.delivery;
+      stopTracking(o);
+      escrow.close(o, 'refunded', actorId);
       for (const id of [trip.driverId, shipment.senderId]) {
         if (id !== actorId) notify(id, 'Teklif iptal edildi', 'Bir teklifiniz iptal edildi. Ayrıntılar panelinizde.');
       }
     }
   };
 
+  /** Teslimi kaydeder ve bloke ücreti sürücüye geçirir. Denetimler çağırandadır. */
+  const completeDelivery = (o: Offer, actorId: string, admin?: { note: string }) => {
+    const { shipment } = parties(o);
+    escrow.close(o, 'paid', actorId, admin);
+    o.status = 'delivered';
+    o.delivery = { code: o.delivery?.code ?? '', attempts: o.delivery?.attempts ?? 0, deliveredAt: new Date().toISOString() };
+    delete o.tracking;
+    shipment.status = 'delivered';
+  };
+
+  /** Sürücünün kabul edilmiş teklifte vazgeçmesi alıma az kala ise güven puanına işlenir. */
+  const markLateCancel = (o: Offer) => {
+    if (o.status !== 'accepted' || o.lateCancelAt) return;
+    if (Date.parse(o.match.pickupAt) - Date.now() < TRUST.lateCancelHours * 3_600_000) o.lateCancelAt = new Date().toISOString();
+  };
+
+  const trust = (userId: string, role: 'driver' | 'sender') => {
+    const u = userById(userId);
+    const since = Date.now() - TRUST.lateCancelDays * 86_400_000;
+    let deliveries = 0;
+    let lateCancels = 0;
+    for (const o of db.offers) {
+      if (o.status !== 'delivered' && !o.lateCancelAt) continue;
+      const { trip, shipment } = parties(o);
+      if ((role === 'driver' ? trip.driverId : shipment.senderId) !== userId) continue;
+      if (o.status === 'delivered') deliveries++;
+      if (role === 'driver' && o.lateCancelAt && Date.parse(o.lateCancelAt) > since) lateCancels++;
+    }
+    const ratings = db.ratings.filter((r) => r.forId === userId && r.forRole === role);
+    return {
+      ...computeTrust({
+        approved: u?.identity?.status === 'approved',
+        licenseValid: role === 'driver' && approved(userId, 'driver'),
+        deliveries,
+        lateCancels,
+        ratingCount: ratings.length,
+        ratingSum: ratings.reduce((sum, r) => sum + r.score, 0),
+      }),
+      // Kimin yazdığı gösterilmez; yöneticinin gizlediği yorum listeye girmez.
+      comments: ratings
+        .filter((r) => r.comment && !r.hidden)
+        .slice(-3)
+        .reverse()
+        .map((r) => ({ score: r.score, comment: r.comment!, at: r.createdAt })),
+    };
+  };
+
+  /** Eşleştirmede kullanılan yolculuk: kapasite araç profilini aşamaz. */
+  const effectiveTrip = (t: Trip): Trip => {
+    const v = userById(t.driverId)?.vehicle;
+    return v ? { ...t, capacityKg: Math.min(t.capacityKg, v.capacityKg), capacityLiters: Math.min(t.capacityLiters, v.capacityLiters) } : t;
+  };
+
   return {
     ...deps,
+    roads,
+    tripRoad,
     db,
-    vault: vault(deps.dataKey),
+    vault: v,
+    wallet,
+    escrow,
+    inApp,
+    carried,
+    stopTracking,
+    completeDelivery,
+    markLateCancel,
+    trust,
+    effectiveTrip,
+    identityHolder,
     approved,
     requireApproved,
     log,

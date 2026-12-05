@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
-import { readSession, type Session } from './lib/api';
+import { api, readSession, type Notice, type Session } from './lib/api';
 
 export function Logo() {
   return (
@@ -18,11 +18,37 @@ export function Logo() {
   );
 }
 
+const UNREAD_EVERY_MS = 60_000;
+
+/** Okunmamış uygulama içi bildirim sayısı; sayfa değişince ve dakikada bir yenilenir. */
+function useUnread(session: Session | null, path: string) {
+  const [unread, setUnread] = useState(0);
+  useEffect(() => {
+    if (!session) return setUnread(0);
+    let cancelled = false;
+    const load = () =>
+      api<{ unread: number; items: Notice[] }>('/notifications', undefined, session.token)
+        .then((r) => !cancelled && setUnread(r.unread))
+        .catch(() => {});
+    load();
+    const timer = setInterval(load, UNREAD_EVERY_MS);
+    const changed = (e: Event) => setUnread((e as CustomEvent<number>).detail);
+    window.addEventListener('yolla:unread', changed);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      window.removeEventListener('yolla:unread', changed);
+    };
+  }, [session, path]);
+  return unread;
+}
+
 /** Tüm sayfalarda aynı üst çubuk; sayfaya özel düğmeler children ile eklenir. */
 export default function Header({ children }: { children?: ReactNode }) {
   const path = usePathname();
   const [session, setSession] = useState<Session | null>(null);
   useEffect(() => setSession(readSession()), [path]);
+  const unread = useUnread(session, path);
 
   const link = (href: string, text: string) => (
     <Link className="navlink" href={href} aria-current={path === href ? 'page' : undefined}>
@@ -50,6 +76,15 @@ export default function Header({ children }: { children?: ReactNode }) {
         {session ? (
           <>
             {link('/panel', 'Panelim')}
+            {link('/panel/bakiye', 'Bakiye')}
+            <Link className="navlink" href="/bildirimler" aria-current={path === '/bildirimler' ? 'page' : undefined}>
+              Bildirimler
+              {unread > 0 && (
+                <span className="badge" aria-label={`${unread} okunmamış`}>
+                  {unread}
+                </span>
+              )}
+            </Link>
             {link('/hesap', session.user.name)}
             {session.user.roles.includes('admin') && link('/yonetim', 'Yönetim')}
           </>

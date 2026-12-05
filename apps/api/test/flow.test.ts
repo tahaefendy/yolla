@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { offerFlow, start } from './helpers.ts';
+import { offerFlow, PIXEL, start } from './helpers.ts';
 
 test('gönderi kapalıyken kabul sonrası iletişim ve teslim açılmaz', async (t) => {
   const f = await offerFlow(t, false);
@@ -13,12 +13,16 @@ test('gönderi kapalıyken kabul sonrası iletişim ve teslim açılmaz', async 
 
 test('gönderi açıkken teslim kodu yalnızca göndericiye görünür ve teslimi onaylar', async (t) => {
   const f = await offerFlow(t, true);
-  assert.equal(f.accepted.body.counterpart.phone, '0000000000');
+  assert.equal(f.accepted.body.counterpart.phone, '05000000000');
   assert.equal(f.accepted.body.deliveryCode, undefined);
   const code = (await f.call('GET', '/api/offers', undefined, f.sender)).body[0].deliveryCode as string;
   const wrong = code === '000000' ? '111111' : '000000';
-  assert.equal((await f.call('POST', `/api/offers/${f.offerId}/deliver`, { code: wrong }, f.driver)).status, 400);
-  const done = await f.call('POST', `/api/offers/${f.offerId}/deliver`, { code }, f.driver);
+  const deliver = (body: object) => f.call('POST', `/api/offers/${f.offerId}/deliver`, body, f.driver);
+  // Alım fotoğrafı olmadan teslim onaylanmaz.
+  assert.equal((await deliver({ code, data: PIXEL })).status, 409);
+  assert.equal((await f.call('POST', `/api/offers/${f.offerId}/pickup`, { data: PIXEL }, f.driver)).status, 200);
+  assert.equal((await deliver({ code: wrong, data: PIXEL })).status, 400);
+  const done = await deliver({ code, data: PIXEL });
   assert.equal(done.body.status, 'delivered');
 });
 
@@ -49,16 +53,17 @@ test('yönetici askıya alınca oturum düşer, teklif kapanır, gönderi yenide
 
   assert.equal((await f.call('POST', `/api/admin/users/${id('surucu Deneme')}/suspension`, { suspended: true }, f.sender)).status, 403);
   assert.equal((await f.call('POST', `/api/admin/users/${id('yonetici Deneme')}/suspension`, { suspended: true }, admin)).status, 409);
-  assert.equal((await f.call('POST', `/api/admin/users/${id('surucu Deneme')}/suspension`, { suspended: true }, admin)).status, 200);
+  assert.equal((await f.call('POST', `/api/admin/users/${id('surucu Deneme')}/suspension`, { suspended: true }, admin)).status, 400);
+  assert.equal((await f.call('POST', `/api/admin/users/${id('surucu Deneme')}/suspension`, { suspended: true, note: 'şikayet incelemesi' }, admin)).status, 200);
 
   assert.equal((await f.call('GET', '/api/offers', undefined, f.driver)).status, 401);
-  const login = { email: 'surucu@example.test', password: 'deneme-parolasi-123' };
+  const login = { email: 'surucu@gmail.com', password: 'deneme-parolasi-123' };
   assert.equal((await f.call('POST', '/api/auth/login', login)).status, 403);
   assert.equal((await f.call('GET', '/api/offers', undefined, f.sender)).body[0].status, 'cancelled');
   assert.equal((await f.call('GET', '/api/shipments/mine', undefined, f.sender)).body[0].status, 'open');
   assert.deepEqual((await f.call('GET', `/api/shipments/${f.shipmentId}/matches`, undefined, f.sender)).body, []);
 
-  await f.call('POST', `/api/admin/users/${id('surucu Deneme')}/suspension`, { suspended: false }, admin);
+  await f.call('POST', `/api/admin/users/${id('surucu Deneme')}/suspension`, { suspended: false, note: 'inceleme bitti' }, admin);
   assert.equal((await f.call('POST', '/api/auth/login', login)).status, 200);
 });
 
@@ -74,9 +79,10 @@ test('yönetici ilanı kapatır ve şikayeti notla sonuçlandırır', async (t) 
   assert.equal((await f.call('POST', path, { note: 'tekrar' }, admin)).status, 409);
 
   const cancel = `/api/admin/shipments/${f.shipmentId}/cancel`;
-  assert.equal((await f.call('POST', cancel, {}, admin)).body.status, 'cancelled');
-  assert.equal((await f.call('POST', cancel, {}, admin)).status, 409);
+  assert.equal((await f.call('POST', cancel, {}, admin)).status, 400);
+  assert.equal((await f.call('POST', cancel, { note: 'yasaklı içerik' }, admin)).body.status, 'cancelled');
+  assert.equal((await f.call('POST', cancel, { note: 'yasaklı içerik' }, admin)).status, 409);
   assert.equal((await f.call('GET', '/api/offers', undefined, f.driver)).body[0].status, 'cancelled');
   const audit = (await f.call('GET', '/api/admin/audit', undefined, admin)).body as { action: string }[];
-  assert.ok(audit.some((a) => a.action === 'admin.shipment.cancel'));
+  assert.ok(audit.some((a) => a.action === 'admin.shipment.cancelled'));
 });

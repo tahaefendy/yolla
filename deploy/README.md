@@ -9,7 +9,7 @@ Hedef: tek VPS (4 vCPU, 8 GB RAM), Docker ve Docker Compose kurulu, alan adı su
 3. `cd deploy && docker compose up -d --build`
 4. `ADMIN_EMAIL` adresiyle siteden kayıt olup doğrulayın.
 
-API tablolar yoksa `db/schema.sql` dosyasını açılışta uygular. Aynı veritabanına tek API süreci bağlanabilir; `api` hizmetini çoğaltmayın. Şema değişikliği için henüz geçiş (migration) aracı yok: canlı veri oluştuktan sonraki her değişiklik elle SQL ister.
+API tablolar yoksa `db/schema.sql` dosyasını açılışta uygular. Aynı veritabanına tek API süreci bağlanabilir; `api` hizmetini çoğaltmayın. Şema değişiklikleri `db/migrations/` altındaki, tekrar çalıştırılabilir (IF NOT EXISTS) SQL dosyalarıyla yapılır; API her açılışta bunları ada göre sırayla uygular.
 
 ## Yol mesafeleri (OSRM)
 
@@ -18,7 +18,7 @@ sh deploy/osrm-hazirla.sh
 cd deploy && docker compose --profile osrm up -d
 ```
 
-`OSRM_URL` boşken eşleştirmede kuş uçuşuna dayalı tahmin kullanılır ve ana sayfadaki harita gerçek yolu çizemez (kesik düz çizgi gösterir). Herkese açık OSRM deneme sunucusu yalnızca geliştirme modunda kullanılır; yayına uygun değildir.
+`OSRM_URL` boşken eşleştirmede kuş uçuşuna dayalı tahmin kullanılır, "yol üzerinde" eşleştirmesi yapılamaz ve ana sayfadaki harita gerçek yolu çizemez (kesik düz çizgi gösterir). Yayında yol üzerinde eşleştirme için kendi OSRM sunucunuz gereklidir. Herkese açık OSRM deneme sunucusu yalnızca geliştirme modunda kullanılır; yayına uygun değildir.
 
 ## Yedek ve geri yükleme
 

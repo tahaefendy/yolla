@@ -13,6 +13,8 @@
   "scripts": {
     "test": "node --test \"packages/**/*.test.ts\" \"apps/api/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json",
+    "baslat": "node scripts/baslat.mjs",
+    "test-verisi": "node scripts/test-verisi.ts",
     "api": "node apps/api/src/main.ts",
     "web": "npm run dev -w @yolla/web",
     "build:web": "npm run build -w @yolla/web"

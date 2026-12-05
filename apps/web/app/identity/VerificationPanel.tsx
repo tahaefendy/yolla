@@ -3,19 +3,21 @@
 import type { FormEvent } from 'react';
 import { api, type User } from '../lib/api';
 import { ErrorText, useAction } from '../lib/ui';
-import IdentityFields, { useIdentity } from './IdentityFields';
+import { useConsents } from '../lib/consent';
+import IdentityFields, { identityConsents, useIdentity } from './IdentityFields';
 
 /** Panelde doğrulama durumu; gerekirse belgelerin yeniden gönderimi. */
 export default function VerificationPanel({ me, token, reload }: { me: User; token: string; reload: () => Promise<void> }) {
   const model = useIdentity();
   const { busy, error, run } = useAction();
+  const { ask, dialog } = useConsents();
   const expired = me.verification === 'approved' && me.licenseExpired && me.roles.includes('driver');
 
   if (me.verification === 'approved' && !expired) return null;
   if (me.verification === 'pending') {
     return (
       <p className="notice" role="status">
-        <strong>Kimlik başvurunuz inceleniyor.</strong> Yönetici onaylayınca ilan ekleyebilirsiniz.
+        <strong>Hesabınız yönetici onayı bekliyor.</strong> Onaylanana kadar ilan ekleyemez, teklif gönderemez veya kabul edemezsiniz.
       </p>
     );
   }
@@ -23,7 +25,10 @@ export default function VerificationPanel({ me, token, reload }: { me: User; tok
   function submit(e: FormEvent) {
     e.preventDefault();
     run(async () => {
-      await api('/identity', { identity: model.payload(me.roles.includes('driver')) }, token);
+      const driver = me.roles.includes('driver');
+      const identity = model.payload(driver);
+      if (!(await ask(identityConsents(driver)))) return;
+      await api('/identity', { identity }, token);
       await reload();
     });
   }
@@ -38,8 +43,9 @@ export default function VerificationPanel({ me, token, reload }: { me: User; tok
             : 'İlan ekleyebilmek için kimlik doğrulaması gerekiyor.'}
       </p>
       <IdentityFields model={model} driver={me.roles.includes('driver')} />
-      <button disabled={busy}>{busy ? 'Gönderiliyor…' : 'Doğrulamaya gönder'}</button>
+      <button disabled={busy}>{busy ? 'Gönderiliyor…' : 'Yönetici onayına gönder'}</button>
       <ErrorText message={error} />
+      {dialog}
     </form>
   );
 }

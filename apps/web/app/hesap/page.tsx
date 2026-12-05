@@ -95,7 +95,8 @@ export default function Account() {
         <p>
           Adınız, e-postanız, telefonunuz ve gönderi fotoğraflarınız silinir; açık ilan ve teklifleriniz kapanır. Teklif
           geçmişiniz yoksa kimlik belgeleriniz de silinir. Teklif geçmişiniz varsa kimlik kaydınız olası yasal inceleme
-          için şifreli olarak saklanır. Geri alınamaz.
+          için şifreli olarak saklanır. Teslimat kanıt fotoğrafları ve yorumsuz puanlar kayıtta kalır. Bloke taşıma ücretiniz
+          veya süren bir taşımanız varken hesap silinemez. Geri alınamaz.
         </p>
         <form onSubmit={remove}>
           <Field label="Parolanız" name="password" type="password" autoComplete="current-password" />

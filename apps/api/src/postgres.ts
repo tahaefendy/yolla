@@ -4,7 +4,7 @@
  * süreci bağlanmalıdır (tek VPS hedefi). Birden çok süreç gerekirse bu katman
  * sorgu tabanlı bir depoyla değiştirilmelidir.
  */
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import type { Data, Offer, Store } from './store.ts';
 
 export interface Queryable {
@@ -41,10 +41,12 @@ const TABLES: Table[] = [
         roles: [...u.roles],
         password_hash: u.passwordHash,
         verified: u.verified,
+        created_at: u.createdAt ?? null,
         suspended: Boolean(u.suspended),
         deleted_at: u.deletedAt ?? null,
         identity: u.identity ? json(u.identity) : null,
         push_tokens: [...(u.pushTokens ?? [])],
+        vehicle: u.vehicle ? json(u.vehicle) : null,
         code_hash: u.code?.hash ?? null,
         code_expires: time(u.code?.expiresAt),
         code_attempts: u.code?.attempts ?? null,
@@ -57,6 +59,53 @@ const TABLES: Table[] = [
     name: 'sessions',
     keys: ['token_hash'],
     rows: (d) => d.sessions.map((s) => ({ token_hash: s.tokenHash, user_id: s.userId, expires_at: time(s.expiresAt) })),
+  },
+  {
+    name: 'payments',
+    keys: ['id'],
+    rows: (d) =>
+      d.payments.map((p) => ({
+        id: p.id,
+        user_id: p.userId,
+        amount: p.amount,
+        provider: p.provider,
+        status: p.status,
+        token: p.token ?? null,
+        created_at: p.createdAt,
+        completed_at: p.completedAt ?? null,
+      })),
+  },
+  {
+    name: 'withdrawals',
+    keys: ['id'],
+    rows: (d) =>
+      d.withdrawals.map((w) => ({
+        id: w.id,
+        user_id: w.userId,
+        amount: w.amount,
+        iban_sealed: w.ibanSealed,
+        iban_last4: w.ibanLast4,
+        status: w.status,
+        created_at: w.createdAt,
+        review: w.review ? json(w.review) : null,
+        paid: w.paid ? json(w.paid) : null,
+      })),
+  },
+  {
+    // Satırlar yalnızca eklenir; veritabanındaki tetikleyici güncellemeyi ve silmeyi reddeder.
+    name: 'ledger',
+    keys: ['id'],
+    rows: (d) =>
+      d.ledger.map((e) => ({
+        id: e.id,
+        user_id: e.userId,
+        amount: e.amount,
+        kind: e.kind,
+        ref: e.ref,
+        note: e.note ?? null,
+        by_id: e.byId ?? null,
+        at: e.at,
+      })),
   },
   {
     name: 'trips',
@@ -93,6 +142,7 @@ const TABLES: Table[] = [
         prohibited_declaration: s.prohibitedDeclaration,
         status: s.status,
         photo_id: s.photoId ?? null,
+        fee: s.fee ? json(s.fee) : null,
       })),
   },
   {
@@ -108,13 +158,65 @@ const TABLES: Table[] = [
           trip_id: o.tripId,
           shipment_id: o.shipmentId,
           match: json(o.match),
+          initiator: o.initiator ?? null,
           status: o.status,
           delivery_code: o.delivery?.code ?? null,
           delivery_attempts: o.delivery?.attempts ?? null,
           delivered_at: o.delivery?.deliveredAt ?? null,
+          picked_up_at: o.pickedUpAt ?? null,
+          proofs: o.proofs ? json(o.proofs) : null,
+          escrow: o.escrow ? json(o.escrow) : null,
+          late_cancel_at: o.lateCancelAt ?? null,
+          tracking: o.tracking ? json(o.tracking) : null,
+          share_link: o.shareLink ? json(o.shareLink) : null,
           created_at: o.createdAt,
         }));
     },
+  },
+  {
+    name: 'ratings',
+    keys: ['id'],
+    rows: (d) =>
+      d.ratings.map((r) => ({
+        id: r.id,
+        offer_id: r.offerId,
+        by_id: r.byId,
+        for_id: r.forId,
+        for_role: r.forRole,
+        score: r.score,
+        comment: r.comment ?? null,
+        created_at: r.createdAt,
+        hidden: r.hidden ? json(r.hidden) : null,
+      })),
+  },
+  {
+    name: 'notifications',
+    keys: ['id'],
+    rows: (d) =>
+      d.notifications.map((n) => ({
+        id: n.id,
+        user_id: n.userId,
+        title: n.title,
+        text: n.text,
+        at: n.at,
+        ref: n.ref ?? null,
+        read_at: n.readAt ?? null,
+      })),
+  },
+  {
+    name: 'alarms',
+    keys: ['id'],
+    rows: (d) =>
+      d.alarms.map((a) => ({
+        id: a.id,
+        user_id: a.userId,
+        kind: a.kind,
+        from_point: json(a.from),
+        to_point: json(a.to),
+        max_detour_km: a.maxDetourKm,
+        notified: json(a.notified),
+        created_at: a.createdAt,
+      })),
   },
   {
     name: 'complaints',
@@ -144,7 +246,8 @@ const TABLES: Table[] = [
   {
     name: 'audit_log',
     keys: ['id'],
-    rows: (d) => d.audit.map((a) => ({ id: a.id, at: a.at, user_id: a.userId, action: a.action, target: a.target })),
+    rows: (d) =>
+      d.audit.map((a) => ({ id: a.id, at: a.at, user_id: a.userId, action: a.action, target: a.target, note: a.note ?? null })),
   },
 ];
 
@@ -179,10 +282,12 @@ async function load(sql: Queryable): Promise<Data> {
       roles: r.roles,
       passwordHash: r.password_hash,
       verified: r.verified,
+      ...(r.created_at ? { createdAt: iso(r.created_at) } : {}),
       ...(r.suspended ? { suspended: true } : {}),
       ...(r.deleted_at ? { deletedAt: iso(r.deleted_at) } : {}),
       ...(r.identity ? { identity: r.identity } : {}),
       ...(r.push_tokens.length ? { pushTokens: r.push_tokens } : {}),
+      ...(r.vehicle ? { vehicle: r.vehicle } : {}),
       ...(r.code_hash ? { code: { hash: r.code_hash, expiresAt: ms(r.code_expires), attempts: r.code_attempts } } : {}),
       ...(r.reset_hash
         ? { reset: { hash: r.reset_hash, expiresAt: ms(r.reset_expires), attempts: r.reset_attempts } }
@@ -219,15 +324,24 @@ async function load(sql: Queryable): Promise<Data> {
       prohibitedDeclaration: r.prohibited_declaration,
       status: r.status,
       ...(r.photo_id ? { photoId: r.photo_id } : {}),
+      ...(r.fee ? { fee: r.fee } : {}),
     })),
     offers: (await all('SELECT * FROM offers ORDER BY created_at')).map((r) => ({
       id: r.id,
       tripId: r.trip_id,
       shipmentId: r.shipment_id,
       match: r.match,
+      ...(r.initiator ? { initiator: r.initiator } : {}),
       status: r.status,
       createdAt: iso(r.created_at),
-      ...(r.delivery_code
+      ...(r.picked_up_at ? { pickedUpAt: iso(r.picked_up_at) } : {}),
+      ...(r.proofs ? { proofs: r.proofs } : {}),
+      ...(r.escrow ? { escrow: r.escrow } : {}),
+      ...(r.late_cancel_at ? { lateCancelAt: iso(r.late_cancel_at) } : {}),
+      ...(r.tracking ? { tracking: r.tracking } : {}),
+      ...(r.share_link ? { shareLink: r.share_link } : {}),
+      // Boş kod da geçerli kayıttır (yöneticinin teslim işaretlemesi); yalnızca NULL "teslim yok" demek.
+      ...(r.delivery_code !== null
         ? {
             delivery: {
               code: r.delivery_code,
@@ -236,6 +350,36 @@ async function load(sql: Queryable): Promise<Data> {
             },
           }
         : {}),
+    })),
+    ratings: (await all('SELECT * FROM ratings ORDER BY created_at, id')).map((r) => ({
+      id: r.id,
+      offerId: r.offer_id,
+      byId: r.by_id,
+      forId: r.for_id,
+      forRole: r.for_role,
+      score: r.score,
+      ...(r.comment ? { comment: r.comment } : {}),
+      createdAt: iso(r.created_at),
+      ...(r.hidden ? { hidden: r.hidden } : {}),
+    })),
+    notifications: (await all('SELECT * FROM notifications ORDER BY seq')).map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      title: r.title,
+      text: r.text,
+      at: iso(r.at),
+      ...(r.ref ? { ref: r.ref } : {}),
+      ...(r.read_at ? { readAt: iso(r.read_at) } : {}),
+    })),
+    alarms: (await all('SELECT * FROM alarms ORDER BY created_at, id')).map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      kind: r.kind,
+      from: r.from_point,
+      to: r.to_point,
+      maxDetourKm: r.max_detour_km,
+      notified: r.notified,
+      createdAt: iso(r.created_at),
     })),
     complaints: (await all('SELECT * FROM complaints ORDER BY created_at')).map((r) => ({
       id: r.id,
@@ -260,6 +404,38 @@ async function load(sql: Queryable): Promise<Data> {
       userId: r.user_id,
       action: r.action,
       target: r.target,
+      ...(r.note ? { note: r.note } : {}),
+    })),
+    ledger: (await all('SELECT * FROM ledger ORDER BY seq')).map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      amount: r.amount,
+      kind: r.kind,
+      ref: r.ref,
+      ...(r.note ? { note: r.note } : {}),
+      ...(r.by_id ? { byId: r.by_id } : {}),
+      at: iso(r.at),
+    })),
+    payments: (await all('SELECT * FROM payments ORDER BY created_at, id')).map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      amount: r.amount,
+      provider: r.provider,
+      status: r.status,
+      ...(r.token ? { token: r.token } : {}),
+      createdAt: iso(r.created_at),
+      ...(r.completed_at ? { completedAt: iso(r.completed_at) } : {}),
+    })),
+    withdrawals: (await all('SELECT * FROM withdrawals ORDER BY created_at, id')).map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      amount: r.amount,
+      ibanSealed: r.iban_sealed,
+      ibanLast4: r.iban_last4,
+      status: r.status,
+      createdAt: iso(r.created_at),
+      ...(r.review ? { review: r.review } : {}),
+      ...(r.paid ? { paid: r.paid } : {}),
     })),
   };
 }
@@ -271,6 +447,11 @@ export async function createPostgresStore(sql: Sql): Promise<Store> {
     await sql.script(`BEGIN;\n${schema}\nCOMMIT;`);
   }
   await sql.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS identity jsonb');
+  // Geçişler her açılışta sırayla uygulanır; her biri tekrar çalıştırılabilir yazılmıştır.
+  const dir = new URL('../../../db/migrations/', import.meta.url);
+  for (const file of (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort()) {
+    await sql.script(`BEGIN;\n${await readFile(new URL(file, dir), 'utf8')}\nCOMMIT;`);
+  }
   const data = await load(sql);
   let persisted = TABLES.map((t) => snapshot(t, data));
   let queue: Promise<void> = Promise.resolve();

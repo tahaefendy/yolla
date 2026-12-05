@@ -28,15 +28,38 @@ export interface Person {
   license?: { number: string; class: string; issuedAt: string; expiresAt: string };
 }
 
+export type RegistryResult = 'match' | 'mismatch' | 'unavailable';
+
 /**
- * Nüfus kaydı sorgusu. NVİ'nin herkese açık doğrulama servisi kapalıdır; KPS
- * erişimi kurumsal başvuru ister. Erişim alınınca bu arayüz uygulanır.
- * O zamana kadar her başvuru yöneticinin elle incelemesine düşer.
+ * Nüfus kaydı sorgusu (T.C. kimlik no + seri no + ad + soyad [+ doğum tarihi]).
+ * NVİ'nin herkese açık doğrulama servisleri (KPSPublic) dışarıya kapalıdır;
+ * KPS erişimi kurumsal başvuru, Veri Paylaşımı Kurulu onayı ve taahhütname ister
+ * (Kimlik Paylaşımı Sistemi Yönetmeliği, RG 21.08.2020/31220). Erişim alınınca bu
+ * arayüz uygulanır ve main.ts'te açık bir ayarla bağlanır.
+ *
+ * Sorgu hiçbir zaman karar vermez: her başvuru yönetici onayına düşer, sonuç
+ * yalnızca yöneticiye bilgi olarak gösterilir. 'match' bilgiler kayıtla uyuşuyor;
+ * 'mismatch' uyuşmuyor (yönetici onaylayamaz, yalnızca reddedebilir);
+ * 'unavailable' sorgu yapılamadı (hata, zaman aşımı, bağlı değil).
  */
 export interface Registry {
-  check(person: Person): Promise<'match' | 'mismatch' | 'unavailable'>;
+  /** Gerçek bir sorguya bağlıysa true; deneme sınırları buna göre devreye girer. */
+  readonly live: boolean;
+  check(person: Person): Promise<RegistryResult>;
 }
-export const noRegistry: Registry = { check: async () => 'unavailable' };
+export const noRegistry: Registry = { live: false, check: async () => 'unavailable' };
+
+export const IDENTITY_TAKEN =
+  'Bu T.C. kimlik numarası veya seri numarasıyla kayıtlı bir hesap var; aynı kimlikle ikinci hesap açılamaz. Hesabınız varsa giriş yapın. Bilgileriniz izniniz olmadan kullanıldıysa bize bildirin.';
+
+/** Sorgu hatası, zaman aşımı veya beklenmeyen yanıt 'unavailable' sayılır. */
+export async function queryRegistry(registry: Registry, person: Person): Promise<RegistryResult> {
+  const result = await registry.check(person).catch((e) => {
+    console.error('Nüfus kaydı sorgusu başarısız', e instanceof Error ? e.message : 'bilinmeyen hata');
+    return 'unavailable' as const;
+  });
+  return result === 'match' || result === 'mismatch' ? result : 'unavailable';
+}
 
 export function vault(key: Buffer) {
   if (key.length !== 32) throw new Error('Veri anahtarı 32 bayt olmalı');
@@ -58,8 +81,24 @@ export function vault(key: Buffer) {
     openPerson: (s: string) => JSON.parse(open(Buffer.from(s, 'base64')).toString('utf8')) as Person,
     /** Aynı kimlik numarasını, numarayı açmadan karşılaştırmak için. */
     fingerprint: (nationalId: string) => createHmac('sha256', key).update(nationalId).digest('hex'),
+    /** Seri no için ayrı alan önekiyle; kimlik numarasının özetiyle karışmaz. */
+    serialFingerprint: (serialNo: string) =>
+      createHmac('sha256', key).update(`seri:${serialNo.toUpperCase()}`).digest('hex'),
   };
 }
+
+export interface IdentityKeys {
+  fingerprint: string;
+  serialFingerprint?: string;
+}
+export const identityKeys = (v: Vault, person: Person): Required<IdentityKeys> => ({
+  fingerprint: v.fingerprint(person.nationalId),
+  serialFingerprint: v.serialFingerprint(person.serialNo),
+});
+
+/** Aynı kimlik numarası VEYA aynı seri numarası. */
+export const sameIdentity = (a: IdentityKeys, b: IdentityKeys) =>
+  a.fingerprint === b.fingerprint || Boolean(a.serialFingerprint && a.serialFingerprint === b.serialFingerprint);
 export type Vault = ReturnType<typeof vault>;
 
 /** T.C. kimlik numarasının denetim basamakları. Numaranın gerçek olduğunu kanıtlamaz. */
@@ -147,7 +186,8 @@ export function parseIdentity(raw: unknown, roles: Role[]) {
 
 export async function storeIdentity(
   parsed: ReturnType<typeof parseIdentity>,
-  deps: { vault: Vault; blobs: Blobs; registry: Registry },
+  registry: RegistryResult,
+  deps: { vault: Vault; blobs: Blobs },
 ): Promise<Identity> {
   const ids: Record<string, string> = {};
   for (const [kind, bytes] of parsed.photos) {
@@ -156,14 +196,14 @@ export async function storeIdentity(
     ids[kind] = id;
   }
   const { person } = parsed;
-  const registry = await deps.registry.check(person).catch(() => 'unavailable' as const);
   const now = new Date().toISOString();
   return {
     sealed: deps.vault.sealPerson(person),
-    fingerprint: deps.vault.fingerprint(person.nationalId),
+    ...identityKeys(deps.vault, person),
     photos: ids,
     ...(person.license ? { licenseExpiresAt: person.license.expiresAt } : {}),
     registry,
+    // Sorgu sonucu ne olursa olsun karar yöneticinindir.
     status: 'pending',
     submittedAt: now,
     consentAt: now,

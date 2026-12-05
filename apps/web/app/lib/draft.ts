@@ -1,3 +1,4 @@
+import { SIZE_CLASSES, type SizeId } from '../../../../packages/core/src/pricing.ts';
 import { haversineKm } from '../../../../packages/core/src/routing.ts';
 import type { Point } from './api';
 import { districtsOf, province } from './places';
@@ -24,19 +25,21 @@ export interface Draft {
   ready: boolean;
 }
 
+/** Paketin sürücüye verilebileceği saat aralıkları. Gece, gün değişmeden biter. */
 export const SLOTS = {
-  all: { label: 'Gün boyu', start: '06:00', end: '23:00' },
   morning: { label: 'Sabah', start: '06:00', end: '12:00' },
   noon: { label: 'Öğle', start: '12:00', end: '18:00' },
-  evening: { label: 'Akşam', start: '18:00', end: '23:00' },
+  evening: { label: 'Akşam', start: '18:00', end: '21:00' },
+  night: { label: 'Gece', start: '21:00', end: '23:59' },
 } as const;
 
-export const SIZES = {
-  envelope: { label: 'Zarf', hint: '0,5 kg', kg: 0.5, liters: 2 },
-  small: { label: 'Küçük koli', hint: '3 kg’a kadar', kg: 3, liters: 15 },
-  medium: { label: 'Orta koli', hint: '10 kg’a kadar', kg: 10, liters: 50 },
-  large: { label: 'Büyük koli', hint: '25 kg’a kadar', kg: 25, liters: 120 },
-} as const;
+/** Boyut sınıfları ücret hesabıyla aynı kaynaktan gelir. En büyük sınıfta formu dolduran örnek değer kullanılır. */
+export const SIZES = Object.fromEntries(
+  SIZE_CLASSES.map((c) => [
+    c.id,
+    { label: c.label, example: c.example, hint: c.hint, kg: c.id === 'xlarge' ? 40 : c.maxKg, liters: c.id === 'xlarge' ? 200 : c.maxLiters },
+  ]),
+) as Record<SizeId, { label: string; example: string; hint: string; kg: number; liters: number }>;
 
 export const SPACES = {
   small: { label: 'Küçük yer', hint: '10 kg · 50 L', kg: 10, liters: 50 },
@@ -83,6 +86,8 @@ export function readDraft(): Draft | null {
     // Günü geçmiş taslakta yalnızca tarih ve hazır işareti silinir.
     const stale = d.date !== '' && d.date < localDate();
     const draft: Draft = { ...emptyDraft(), ...d, ...(stale ? { date: '', ready: false } : {}) };
+    // Kaldırılan saat seçeneği (eski "Gün boyu") yeniden sorulur.
+    if (draft.slot && !Object.hasOwn(SLOTS, draft.slot)) Object.assign(draft, { slot: '', ready: false });
     // Listede olmayan eski il veya ilçe adı silinir.
     for (const side of ['from', 'to'] as const) {
       if (draft[side] && !province(draft[side])) Object.assign(draft, { [side]: '', ready: false });
@@ -94,11 +99,10 @@ export function readDraft(): Draft | null {
   }
 }
 
-/** Özet adımını tamamlamış taslak; tüm seçimleri doludur. */
-export function readyDraft(role: 'sender' | 'driver') {
+/** Güzergâhı girilmiş taslak. Ana sayfada yarım bırakılan seçimler boş kalır, girilenler korunur. */
+export function startedDraft(role: 'sender' | 'driver') {
   const d = readDraft();
-  if (!d?.ready || d.role !== role) return null;
-  return d as Draft & { slot: keyof typeof SLOTS; size: keyof typeof SIZES; space: keyof typeof SPACES };
+  return d && d.role === role && d.from && d.to ? d : null;
 }
 
 export const writeDraft = (d: Draft) => sessionStorage.setItem(KEY, JSON.stringify(d));

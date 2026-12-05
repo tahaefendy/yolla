@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { city } from '@yolla/core';
 import { validNationalId } from '../src/identity.ts';
-import { identityInput, offerFlow, PIXEL, start } from './helpers.ts';
+import { drain, identityInput, nationalIdFor, offerFlow, PIXEL, start } from './helpers.ts';
 
 const password = 'deneme-parolasi-123';
-const register = (roles: string[], identity: unknown, email = 'yeni@example.test') => ({ email, password, phone: '0000000000', roles, identity });
+const register = (roles: string[], identity: unknown, email = 'yeni@gmail.com') => ({ email, password, phone: '05000000000', roles, identity });
 const trip = () => ({
   origin: city('İstanbul'),
   destination: city('Erzurum'),
@@ -46,9 +46,9 @@ test('göndericiden sürücü belgesi saklanmaz; veriler şifrelidir', async (t)
   const identity = api.store.data.users[0]!.identity!;
   assert.deepEqual(identity.photos, {});
   const saved = JSON.stringify(api.store.data);
-  for (const secret of ['10000000146', 'A12B34567', '1990-05-01', 'AB123456']) assert.equal(saved.includes(secret), false);
+  for (const secret of [extra.nationalId, extra.serialNo, '1990-05-01', 'AB123456']) assert.equal(saved.includes(secret), false);
 
-  await api.call('POST', '/api/auth/register', register(['driver'], identityInput('d', ['driver']), 'surucu@example.test'));
+  await api.call('POST', '/api/auth/register', register(['driver'], identityInput('d', ['driver']), 'surucu@gmail.com'));
   const driver = api.store.data.users[1]!.identity!;
   assert.equal(Object.keys(driver.photos).length, 7);
   const file = await api.blobs.get(driver.photos['selfie-up']!);
@@ -63,13 +63,14 @@ test('onaysız hesap ilan açamaz; yalnızca yönetici belgeleri görür ve onay
   assert.equal((await api.call('GET', '/api/me', undefined, driver)).body.verification, 'pending');
   assert.equal((await api.call('POST', '/api/trips', trip(), driver)).status, 403);
 
-  const id = api.store.data.users.find((u) => u.email === 'surucu@example.test')!.id;
+  const id = api.store.data.users.find((u) => u.email === 'surucu@gmail.com')!.id;
   assert.equal((await api.call('POST', `/api/admin/users/${id}/identity`, {}, driver)).status, 403);
   const [entry] = (await api.call('GET', '/api/admin/verifications', undefined, admin)).body.filter((v: any) => v.id === id);
   assert.equal(entry.registry, 'unavailable');
-  assert.equal(entry.sharedNationalId, true);
+  assert.equal(entry.sharedNationalId, false);
+  assert.equal(entry.sharedSerialNo, false);
   const view = (await api.call('POST', `/api/admin/users/${id}/identity`, {}, admin)).body;
-  assert.equal(view.person.nationalId, '10000000146');
+  assert.equal(view.person.nationalId, nationalIdFor('surucu'));
   assert.equal(view.photos.length, 7);
   assert.equal(view.photos[0].data.startsWith('data:image/png;base64,'), true);
   assert.ok(api.store.data.audit.some((a) => a.action === 'admin.identity.view' && a.target === id));
@@ -95,12 +96,28 @@ test('teklif geçmişi olan hesabın kimlik kaydı silmede korunur, olmayanınki
   const f = await offerFlow(t, false);
   const spare = await f.account('bos', ['driver']);
   const find = (email: string) => f.store.data.users.find((u) => u.email === email)!;
-  const unused = find('bos@example.test');
-  const used = find('gonderici@example.test');
+  const unused = find('bos@gmail.com');
+  const used = find('gonderici@gmail.com');
   const files = Object.values(unused.identity!.photos);
   assert.equal((await f.call('POST', '/api/account/delete', { password }, spare)).status, 200);
   assert.equal(unused.identity, undefined);
   for (const id of files) assert.equal(await f.blobs.get(id), null);
+  await f.call('POST', `/api/shipments/${f.shipmentId}/cancel`, {}, f.sender);
+  drain(f.store, 'gonderici@gmail.com');
   assert.equal((await f.call('POST', '/api/account/delete', { password }, f.sender)).status, 200);
   assert.ok(used.identity);
+});
+
+test('onayı düşen hesap eşleşme göremez, iletişim bilgisi ve teslim kapanır', async (t) => {
+  const f = await offerFlow(t, true);
+  const offers = async (token: string) => (await f.call('GET', '/api/offers', undefined, token)).body[0];
+  assert.ok((await offers(f.driver)).counterpart.phone);
+  // Gönderici yeniden başvuruya düştü (ör. kimlik yenileme): yönetici onaylayana kadar her şey kapalı.
+  f.store.data.users.find((u) => u.email === 'gonderici@gmail.com')!.identity!.status = 'pending';
+  assert.equal((await offers(f.driver)).counterpart.phone, undefined);
+  const mine = await offers(f.sender);
+  assert.equal(mine.deliveryCode, undefined);
+  assert.equal((await f.call('GET', `/api/shipments/${f.shipmentId}/matches`, undefined, f.sender)).status, 403);
+  assert.equal((await f.call('POST', `/api/shipments/${f.shipmentId}/photo`, { data: PIXEL }, f.sender)).status, 403);
+  assert.equal((await f.call('POST', `/api/offers/${f.offerId}/deliver`, { code: '000000' }, f.driver)).status, 403);
 });

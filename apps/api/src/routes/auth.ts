@@ -1,10 +1,21 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { emailKey } from '@yolla/core';
 import { MAX_ATTEMPTS, type Context, type Register } from '../context.ts';
-import { parseIdentity, removePhotos, storeIdentity } from '../identity.ts';
+import {
+  IDENTITY_TAKEN,
+  identityKeys,
+  parseIdentity,
+  queryRegistry,
+  removePhotos,
+  storeIdentity,
+  type IdentityKeys,
+  type Person,
+} from '../identity.ts';
 import { isExpoToken } from '../notify.ts';
 import { hashPassword, newToken, rateLimiter, sha256, sixDigits, verifyPassword } from '../security.ts';
 import type { User } from '../store.ts';
-import { email, HttpError, str } from '../validate.ts';
+import { settlePayment } from './wallet.ts';
+import { email, HttpError, newEmail, phoneNumber, str } from '../validate.ts';
 
 const SESSION_MS = 7 * 24 * 3_600_000;
 const CODE_MS = 15 * 60_000;
@@ -21,12 +32,20 @@ export function authRoutes(on: Register, ctx: Context) {
   // Gönderim beklenmez: yanıt süresi adresin kayıtlı olup olmadığını ele vermez.
   const send = (address: string, subject: string, text: string) =>
     void ctx.notifier.mail(address, subject, text).catch((e) => console.error('E-posta gönderilemedi', e));
-  // Sınır, kayıt olsun olmasın her adrese aynı uygulanır.
+  // Sınır, kayıt olsun olmasın her adrese aynı uygulanır; aynı kutunun farklı yazımları tek sayılır.
   const limitMail = (address: string) => {
-    if (!mailLimit(address)) throw new HttpError(429, 'Bu adrese çok fazla kod istendi');
+    if (!mailLimit(emailKey(address))) throw new HttpError(429, 'Bu adrese çok fazla kod istendi');
   };
   // Hesap yokken de aynı parola işi yapılır.
   const decoy = hashPassword(newToken());
+
+  /** Kayıtta aynı posta kutusunu kullanan hesap; doğrulanmış olan, sonra birebir yazılan önce gelir. */
+  function mailboxAccount(address: string) {
+    const key = emailKey(address);
+    const same = db.users.filter((u) => emailKey(u.email) === key);
+    const exact = (u: User) => u.email === address;
+    return same.find((u) => u.verified && exact(u)) ?? same.find((u) => u.verified) ?? same.find(exact) ?? same[0];
+  }
 
   function issueCode(address: string, subject: string) {
     const code = sixDigits();
@@ -43,6 +62,41 @@ export function authRoutes(on: Register, ctx: Context) {
     return timingSafeEqual(Buffer.from(sha256(code)), Buffer.from(c.hash));
   }
 
+  // Kimlik başvurusu, "bu kimlik kayıtlı mı" bilgisinin ve nüfus kaydı sorgusunun deneme
+  // yanılmayla yoklanmasına karşı sınırlıdır. Sorgu bağlıyken ayrıca kimlik numarası başına
+  // günlük sınır vardır. Sorgu sonucu kullanıcıya söylenmez; yalnızca yönetici görür.
+  const identityAttempts = rateLimiter(10, 3_600_000);
+  const registryPerId = rateLimiter(5, 24 * 3_600_000);
+  // Kimliği tutan hesaba, kimliğiyle kayıt denendiği günde en çok bir kez bildirilir.
+  const takenNotice = rateLimiter(1, 24 * 3_600_000);
+
+  const limitIdentity = (...keys: string[]) => {
+    for (const key of keys) {
+      if (!identityAttempts(key)) throw new HttpError(429, 'Çok fazla kimlik başvurusu yapıldı. Lütfen daha sonra yeniden deneyin.');
+    }
+  };
+
+  /** Aynı T.C. kimlik no veya seri no başka bir hesapta kayıtlıysa başvuru reddedilir. */
+  function refuseTaken(keys: IdentityKeys, exceptId?: string) {
+    const holder = ctx.identityHolder(keys, exceptId);
+    if (!holder) return;
+    if (takenNotice(holder.id)) {
+      ctx.notify(
+        holder.id,
+        'Kimlik bilgilerinizle kayıt denendi',
+        'Kimlik bilgilerinizle yeni bir Yolla hesabı açılmak istendi ve engellendi. Bu siz değilseniz bize bildirin.',
+      );
+    }
+    throw new HttpError(409, IDENTITY_TAKEN);
+  }
+
+  async function checkRegistry(person: Person, keys: IdentityKeys) {
+    if (ctx.registry.live && !registryPerId(keys.fingerprint)) {
+      throw new HttpError(429, 'Çok fazla kimlik sorgusu yapıldı. Lütfen daha sonra yeniden deneyin.');
+    }
+    return queryRegistry(ctx.registry, person);
+  }
+
   /** Doğrulanmayan kayıtların belgeleri süresiz tutulmaz. */
   async function purgeUnverified() {
     const stale = db.users.filter(
@@ -50,13 +104,14 @@ export function authRoutes(on: Register, ctx: Context) {
     );
     if (!stale.length) return;
     db.users = db.users.filter((u) => !stale.includes(u));
+    db.notifications = db.notifications.filter((n) => !stale.some((u) => u.id === n.userId));
     await Promise.all(stale.map((u) => removePhotos(u.identity, ctx.blobs)));
   }
 
-  on('POST', '/api/auth/register', 'none', async ({ body }) => {
-    const address = email(body.email);
+  on('POST', '/api/auth/register', 'none', async ({ body, ip }) => {
+    const address = newEmail(body.email);
     const password = str(body.password, 'password', 128, 10);
-    const phone = str(body.phone, 'phone', 20, 10);
+    const phone = phoneNumber(body.phone);
     const roles = Array.isArray(body.roles)
       ? [...new Set(body.roles.filter((r): r is 'driver' | 'sender' => r === 'driver' || r === 'sender'))]
       : [];
@@ -67,28 +122,39 @@ export function authRoutes(on: Register, ctx: Context) {
     limitMail(address);
     await purgeUnverified();
     const passwordHash = await hashPassword(password);
-    let u = db.users.find((x) => x.email === address);
+    let u = mailboxAccount(address);
     if (u?.verified) {
       // Aynı yanıt döner; durum yalnızca adresin sahibine bildirilir.
-      send(address, 'Yolla hesabınız zaten var', 'Bu adresle kayıt denendi. Parolanızı unuttuysanız giriş ekranından sıfırlayın.');
+      send(u.email, 'Yolla hesabınız zaten var', 'Bu adresle kayıt denendi. Parolanızı unuttuysanız giriş ekranından sıfırlayın.');
       return {};
     }
-    const identity = await storeIdentity(parsed, ctx);
-    u = db.users.find((x) => x.email === address);
+    limitIdentity(`ip:${ip}`);
+    const keys = identityKeys(ctx.vault, parsed.person);
+    refuseTaken(keys);
+    const registry = await checkRegistry(parsed.person, keys);
+    const identity = await storeIdentity(parsed, registry, ctx);
+    // Beklemeler sırasında durum değişmiş olabilir; denetim ile yazım arasında bekleme yok.
+    u = mailboxAccount(address);
     const previous = u?.identity;
     if (u?.verified) {
       await removePhotos(identity, ctx.blobs);
       return {};
     }
-    if (u) Object.assign(u, { name, phone, roles, passwordHash, identity });
+    if (ctx.identityHolder(keys)) {
+      await removePhotos(identity, ctx.blobs);
+      refuseTaken(keys);
+      throw new HttpError(409, IDENTITY_TAKEN);
+    }
+    if (u) Object.assign(u, { email: address, name, phone, roles, passwordHash, identity });
     else {
-      u = { id: randomUUID(), email: address, name, phone, roles, passwordHash, verified: false, identity };
+      u = { id: randomUUID(), email: address, name, phone, roles, passwordHash, verified: false, createdAt: new Date().toISOString(), identity };
       db.users.push(u);
     }
-    await removePhotos(previous, ctx.blobs);
     log(u.id, 'register', u.id);
+    // Parola ile kod birlikte yazılır: araya aynı adresle başka bir kayıt giremez.
     const issued = issueCode(address, 'Yolla doğrulama kodu');
     u.code = issued.stored;
+    await removePhotos(previous, ctx.blobs);
     return issued.response;
   }, { maxBody: IDENTITY_BODY });
 
@@ -96,10 +162,25 @@ export function authRoutes(on: Register, ctx: Context) {
     const u = db.users.find((x) => x.email === email(body.email));
     const code = str(body.code, 'code', 6, 6);
     if (!u) throw badCode();
-    const codeOk = useCode(u.code, code);
+    const pending = u.code;
+    const hash = u.passwordHash;
+    const codeOk = useCode(pending, code);
     // Parola da istenir: başkasının yeniden kaydettiği parola, e-posta sahibince onaylanamaz.
-    const passwordOk = await verifyPassword(str(body.password, 'password', 128), u.passwordHash);
-    if (!codeOk || !passwordOk) throw badCode();
+    const passwordOk = await verifyPassword(str(body.password, 'password', 128), hash);
+    // Parola işlenirken kod kullanılmış, hesap yeniden kaydedilmiş veya silinmiş olabilir.
+    if (!codeOk || !passwordOk || u.code !== pending || u.passwordHash !== hash || !db.users.includes(u)) throw badCode();
+    // Aynı kimlikle iki doğrulanmamış kayıt varsa önce doğrulayan hesabı alır; diğeri
+    // hesap açılmadan silinir. Denetim ile verified = true arasında bekleme yok.
+    if (!u.verified && u.identity && ctx.identityHolder(u.identity, u.id)) {
+      db.users = db.users.filter((x) => x !== u);
+      db.notifications = db.notifications.filter((n) => n.userId !== u.id);
+      log(null, 'register.identity_taken', u.id);
+      await removePhotos(u.identity, ctx.blobs);
+      throw new HttpError(409, IDENTITY_TAKEN);
+    }
+    if (!u.verified && db.users.some((x) => x !== u && x.verified && emailKey(x.email) === emailKey(u.email))) {
+      throw new HttpError(409, 'Bu e-posta adresiyle zaten bir hesap var. Giriş yapın veya parolanızı sıfırlayın.');
+    }
     u.verified = true;
     delete u.code;
     if (config.adminEmail && u.email === config.adminEmail && !u.roles.includes('admin')) u.roles.push('admin');
@@ -110,8 +191,10 @@ export function authRoutes(on: Register, ctx: Context) {
   on('POST', '/api/auth/login', 'none', async ({ body }) => {
     const u = db.users.find((x) => x.email === email(body.email));
     const password = str(body.password, 'password', 128);
-    const passwordOk = await verifyPassword(password, u?.passwordHash || (await decoy));
-    if (!u || !passwordOk || !u.verified) {
+    const hash = u?.passwordHash;
+    const passwordOk = await verifyPassword(password, hash || (await decoy));
+    // Parola işlenirken sıfırlanmış veya hesap silinmişse eski parolayla oturum açılmaz.
+    if (!u || !passwordOk || !u.verified || u.passwordHash !== hash) {
       throw new HttpError(401, 'E-posta, parola veya doğrulama hatalı');
     }
     if (u.suspended) throw new HttpError(403, 'Hesap askıya alınmış');
@@ -139,7 +222,9 @@ export function authRoutes(on: Register, ctx: Context) {
     const password = str(body.password, 'password', 128, 10);
     if (!u || !useCode(u.reset, code)) throw badCode();
     delete u.reset;
-    u.passwordHash = await hashPassword(password);
+    const passwordHash = await hashPassword(password);
+    if (u.deletedAt) throw badCode();
+    u.passwordHash = passwordHash;
     db.sessions = db.sessions.filter((s) => s.userId !== u.id);
     log(u.id, 'password.reset', u.id);
     return { ok: true };
@@ -168,15 +253,30 @@ export function authRoutes(on: Register, ctx: Context) {
     'POST',
     '/api/identity',
     'user',
-    async ({ body, user }) => {
+    async ({ body, user, ip }) => {
       const u = user!;
       const replaceable = () => u.identity?.status !== 'approved' || publicUser(u).licenseExpired;
       if (!replaceable()) throw new HttpError(409, 'Kimliğiniz zaten onaylı');
       const parsed = parseIdentity(body.identity, u.roles);
-      const identity = await storeIdentity(parsed, ctx);
+      limitIdentity(`ip:${ip}`, `user:${u.id}`);
+      const keys = identityKeys(ctx.vault, parsed.person);
+      // Kendi hesabında yeniden başvuru serbesttir.
+      refuseTaken(keys, u.id);
+      const registry = await checkRegistry(parsed.person, keys);
+      // Yeniden başvuru da (ör. süresi dolan sürücü belgesi) yönetici onayına düşer.
+      const identity = await storeIdentity(parsed, registry, ctx);
+      if (u.deletedAt || u.suspended) {
+        await removePhotos(identity, ctx.blobs);
+        throw new HttpError(403, 'Hesap kapalı');
+      }
       if (!replaceable()) {
         await removePhotos(identity, ctx.blobs);
         throw new HttpError(409, 'Kimliğiniz zaten onaylı');
+      }
+      if (ctx.identityHolder(keys, u.id)) {
+        await removePhotos(identity, ctx.blobs);
+        refuseTaken(keys, u.id);
+        throw new HttpError(409, IDENTITY_TAKEN);
       }
       const previous = u.identity;
       u.identity = identity;
@@ -213,10 +313,29 @@ export function authRoutes(on: Register, ctx: Context) {
   /** Kişisel veriler silinir; karşı tarafın kayıtları bütün kalsın diye kimlik anonim durur. */
   on('POST', '/api/account/delete', 'user', async ({ body, user }) => {
     const u = user!;
-    if (!(await verifyPassword(str(body.password, 'password', 128), u.passwordHash))) {
+    const hash = u.passwordHash;
+    if (!(await verifyPassword(str(body.password, 'password', 128), hash))) {
       throw new HttpError(403, 'Parola hatalı');
     }
     if (u.roles.includes('admin')) throw new HttpError(409, 'Yönetici hesabı silinemez');
+    const mine = (o: (typeof db.offers)[number]) => {
+      const { trip, shipment } = ctx.parties(o);
+      return trip.driverId === u.id || shipment.senderId === u.id;
+    };
+    for (const p of db.payments.filter((x) => x.userId === u.id && x.status === 'pending')) await settlePayment(ctx, p, u.id);
+    // Beklemeler sırasında hesap başka bir istekle silinmiş, askıya alınmış veya parola değişmiş olabilir.
+    if (u.deletedAt || u.suspended || u.passwordHash !== hash) throw new HttpError(409, 'Hesabın durumu bu arada değişti');
+    // Buradan silme tamamlanana kadar bekleme yok: araya yeni yükleme veya talep giremez.
+    const money = ctx.wallet.summary(u.id);
+    if (money.pendingTopups > 0) throw new HttpError(409, 'Sonucu bekleyen bir ödemeniz var; sonuçlanınca hesabınızı silebilirsiniz');
+    if (db.offers.some((o) => ctx.carried(o) && mine(o))) {
+      throw new HttpError(409, 'Süren bir taşımanız var; teslim edilince veya yönetici çözünce hesabınızı silebilirsiniz');
+    }
+    if (money.escrow > 0) throw new HttpError(409, 'Bloke edilmiş taşıma ücretiniz var; önce gönderiyi iptal edin');
+    if (money.held > 0) throw new HttpError(409, 'Açık çekim talebiniz var; ödenince veya iptal edince hesabınızı silebilirsiniz');
+    if (money.available > 0) {
+      throw new HttpError(409, 'Hesabınızda bakiye var. Silmeden önce bakiyenizi çekin; çekim yapamıyorsanız yöneticiye başvurun');
+    }
     ctx.closeOffers(u.id, (t, s) => t.driverId === u.id || s.senderId === u.id);
     for (const t of db.trips) {
       if (t.driverId !== u.id) continue;
@@ -233,6 +352,12 @@ export function authRoutes(on: Register, ctx: Context) {
       if (s.photoId) photos.push(s.photoId);
       delete s.photoId;
     }
+    for (const o of db.offers) if (mine(o)) ctx.stopTracking(o);
+    // Puanlar kalır; silinen hesabın yazdığı ve hakkında yazılan yorum metinleri silinir.
+    for (const r of db.ratings) if (r.byId === u.id || r.forId === u.id) delete r.comment;
+    db.notifications = db.notifications.filter((n) => n.userId !== u.id);
+    db.alarms = db.alarms.filter((a) => a.userId !== u.id);
+    delete u.vehicle;
     db.preregistrations = db.preregistrations.filter((p) => p.email !== u.email);
     db.sessions = db.sessions.filter((s) => s.userId !== u.id);
     db.blocks = db.blocks.filter((b) => b.byId !== u.id);

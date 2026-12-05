@@ -34,7 +34,7 @@ export default function DriverScreen({ token, trips, offers, realShipments, relo
           {t.status === 'active' ? (
             <Confirm
               label="Yolculuğu iptal et"
-              effect="Bağlı teklifler kapanır. Geri alınamaz."
+              effect="Bağlı teklifler kapanır, bloke ücretler iade edilir. Alıma 24 saatten az kalan kabuller güven puanınızı etkiler. Geri alınamaz."
               disabled={cancel.busy}
               onConfirm={() =>
                 cancel.run(async () => {
@@ -55,8 +55,9 @@ export default function DriverScreen({ token, trips, offers, realShipments, relo
 }
 
 function NewTrip({ token, reload }: { token: string; reload: () => Promise<void> }) {
-  const empty = () => ({ origin: '', destination: '', stop1: '', stop2: '', depart: '', kg: '', liters: '', detour: '' });
+  const empty = () => ({ origin: '', destination: '', depart: '', kg: '', liters: '', detour: '' });
   const [f, setF] = useState(empty);
+  const [stops, setStops] = useState<string[]>([]);
   const set = (key: keyof ReturnType<typeof empty>) => (value: string) => setF((x) => ({ ...x, [key]: value }));
   const { busy, error, run } = useAction();
 
@@ -67,7 +68,7 @@ function NewTrip({ token, reload }: { token: string; reload: () => Promise<void>
         {
           origin: cityPoint(f.origin, 'Çıkış'),
           destination: cityPoint(f.destination, 'Varış'),
-          stops: [f.stop1, f.stop2].filter(Boolean).map((s) => cityPoint(s, 'Durak')),
+          stops: stops.filter(Boolean).map((s) => cityPoint(s, 'Durak')),
           departAt: parseWhen(f.depart, 'Çıkış zamanı'),
           capacityKg: parseNumber(f.kg, 'Boş ağırlık'),
           capacityLiters: parseNumber(f.liters, 'Boş hacim'),
@@ -76,6 +77,7 @@ function NewTrip({ token, reload }: { token: string; reload: () => Promise<void>
         token,
       );
       setF(empty());
+      setStops([]);
       await reload();
     });
 
@@ -84,8 +86,16 @@ function NewTrip({ token, reload }: { token: string; reload: () => Promise<void>
       <T title>Yolculuk ekle</T>
       <CityPicker label="Çıkış" value={f.origin} onChange={set('origin')} />
       <CityPicker label="Varış" value={f.destination} onChange={set('destination')} />
-      <CityPicker label="1. durak" value={f.stop1} onChange={set('stop1')} optional />
-      <CityPicker label="2. durak" value={f.stop2} onChange={set('stop2')} optional />
+      {stops.map((stop, i) => (
+        <CityPicker
+          key={i}
+          label={`${i + 1}. durak`}
+          value={stop}
+          onChange={(v) => setStops((all) => (v ? all.map((s, j) => (j === i ? v : s)) : all.filter((_, j) => j !== i)))}
+          optional
+        />
+      ))}
+      {stops.length < 5 && <Button secondary label="Ara durak ekle" onPress={() => setStops((all) => [...all, ''])} />}
       <DateTimeInput label="Çıkış zamanı" value={f.depart} onChange={set('depart')} />
       <Input label="Boş ağırlık (kg)" value={f.kg} onChangeText={set('kg')} keyboardType="decimal-pad" />
       <Input label="Boş hacim (litre)" value={f.liters} onChangeText={set('liters')} keyboardType="decimal-pad" />

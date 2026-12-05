@@ -1,11 +1,17 @@
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { Binary, createContext, type Body, type Deps, type Handler, type Register, type RouteOptions } from './context.ts';
 import { adminRoutes } from './routes/admin.ts';
+import { adminFinanceRoutes } from './routes/admin-finance.ts';
 import { authRoutes } from './routes/auth.ts';
 import { listingRoutes } from './routes/listings.ts';
 import { offerRoutes } from './routes/offers.ts';
 import { roadRoutes } from './routes/roads.ts';
-import { rateLimiter, sha256 } from './security.ts';
+import { socialRoutes } from './routes/social.ts';
+import { suggestionRoutes } from './routes/suggestions.ts';
+import { trackingRoutes } from './routes/tracking.ts';
+import { walletRoutes } from './routes/wallet.ts';
+import { rateLimiter, repeatGuard, sha256 } from './security.ts';
 import type { Role } from './store.ts';
 import { HttpError } from './validate.ts';
 
@@ -19,12 +25,19 @@ interface Route extends RouteOptions {
 }
 
 const DEFAULT_BODY = 32_768;
+const REPEAT_WINDOWS = { successMs: 1_000, failureMs: 300 };
+const REPEATED = 'Aynı istek zaten işleniyor veya az önce işlendi. Birkaç saniye içinde sonucu kontrol edin.';
 
 export function createApp(deps: Deps): Server {
+  // Sahte ödeme sağlayıcısı bedava bakiye üretir: yayın modunda hiçbir koşulda açılmaz.
+  if (deps.payments && !deps.payments.live && !deps.config.devMode) {
+    throw new Error('Test ödeme sağlayıcısı yalnızca DEV_MODE=true iken kullanılabilir');
+  }
   const ctx = createContext(deps);
   const { db, store, config } = ctx;
   const authLimit = rateLimiter(20, 15 * 60_000);
   const generalLimit = rateLimiter(300, 60_000);
+  const claim = deps.repeatGuard === false ? null : repeatGuard(deps.repeatGuard ?? REPEAT_WINDOWS);
   const routes: Route[] = [];
 
   const on: Register = (method, path, auth, handler, options) =>
@@ -34,7 +47,12 @@ export function createApp(deps: Deps): Server {
   authRoutes(on, ctx);
   offerRoutes(on, ctx);
   adminRoutes(on, ctx);
+  adminFinanceRoutes(on, ctx);
+  walletRoutes(on, ctx);
   roadRoutes(on, ctx);
+  suggestionRoutes(on, ctx);
+  socialRoutes(on, ctx);
+  trackingRoutes(on, ctx);
 
   const sessionUser = (token: string | null) => {
     if (!token) return null;
@@ -62,6 +80,7 @@ export function createApp(deps: Deps): Server {
       res.end(binary ? payload.bytes : JSON.stringify(payload));
     };
     let mutated = false;
+    let release: ((ok: boolean) => void) | undefined;
     let status = 200;
     let result: unknown;
     try {
@@ -75,19 +94,44 @@ export function createApp(deps: Deps): Server {
         return Boolean(m);
       });
       if (!route) throw new HttpError(404, 'Bulunamadı');
-      const sensitive = path.startsWith('/api/auth/') || path === '/api/account/delete';
-      if (sensitive && path !== '/api/auth/logout' && !authLimit(ip)) {
+      const logout = path === '/api/auth/logout';
+      const limited = (path.startsWith('/api/auth/') && !logout) || path === '/api/account/delete';
+      if (limited && !authLimit(ip)) {
         throw new HttpError(429, 'Çok fazla deneme, daha sonra tekrar deneyin');
       }
       const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? null;
-      const user = sessionUser(token);
-      if (route.auth !== 'none') {
-        if (!user) throw new HttpError(401, 'Oturum gerekli');
-        if (route.auth !== 'user' && !user.roles.includes(route.auth)) throw new HttpError(403, 'Yetki yok');
+      const authorize = () => {
+        const user = sessionUser(token);
+        if (route.auth !== 'none') {
+          if (!user) throw new HttpError(401, 'Oturum gerekli');
+          if (route.auth !== 'user' && !user.roles.includes(route.auth)) throw new HttpError(403, 'Yetki yok');
+        }
+        return user;
+      };
+      let user = authorize();
+      let body: Body = {};
+      if (req.method === 'POST') {
+        const read = await readJson(req, route.maxBody ?? DEFAULT_BODY);
+        body = read.body;
+        // Gövde okunurken oturum kapanmış, hesap askıya alınmış veya rol kaldırılmış olabilir.
+        user = authorize();
+        if (!route.readOnly) {
+          if (claim) {
+            // Oturumlu istekte hesap (çıkışta oturum), girişsizde adres. Parola, kod ve
+            // jeton içerebildiği için anahtarın tamamı özettir.
+            const who = route.auth === 'none' || !user ? `ip:${ip}` : logout ? `session:${sha256(token!)}` : `user:${user.id}`;
+            const key = createHash('sha256').update(`${who}\n${path}\n`).update(read.raw).digest('base64');
+            release = claim(key) ?? undefined;
+            if (!release) {
+              // Kopya hiç işlenmez: parola/kod denemesi sayılmaz. Genel sınır yine sayar.
+              if (limited) authLimit.refund(ip);
+              throw new HttpError(409, REPEATED);
+            }
+          }
+          mutated = true;
+        }
       }
-      const body = req.method === 'POST' ? await readJson(req, route.maxBody ?? DEFAULT_BODY) : {};
-      mutated = req.method === 'POST';
-      result = await route.handler({ body, params, query, user, token });
+      result = await route.handler({ body, params, query, user, token, ip });
     } catch (e) {
       if (e instanceof HttpError) {
         status = e.status;
@@ -108,11 +152,12 @@ export function createApp(deps: Deps): Server {
         result = { error: 'Sunucu hatası' };
       }
     }
+    release?.(status < 400);
     send(status, result);
   });
 }
 
-async function readJson(req: IncomingMessage, limit: number): Promise<Body> {
+async function readJson(req: IncomingMessage, limit: number): Promise<{ body: Body; raw: Buffer }> {
   // JSON zorunluluğu, tarayıcıdan siteler arası form gönderimini engeller.
   if (!req.headers['content-type']?.startsWith('application/json')) {
     throw new HttpError(415, 'application/json bekleniyor');
@@ -124,9 +169,10 @@ async function readJson(req: IncomingMessage, limit: number): Promise<Body> {
     if (size > limit) throw new HttpError(413, 'İstek çok büyük');
     chunks.push(chunk as Buffer);
   }
+  const raw = Buffer.concat(chunks);
   try {
-    const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
-    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) return parsed as Body;
+    const parsed: unknown = JSON.parse(raw.toString('utf8') || '{}');
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) return { body: parsed as Body, raw };
   } catch {
     // aşağıdaki hataya düşer
   }

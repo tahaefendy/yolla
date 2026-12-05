@@ -1,4 +1,6 @@
 -- PostgreSQL + PostGIS şeması. API, tablolar yoksa bu dosyayı açılışta uygular.
+-- Sonraki değişiklikler db/migrations/ altındadır ve her açılışta sırayla uygulanır.
+-- (002: bakiye defteri · 003: ücret blokesi, teslimat, puan, bildirim, alarm, araç profili · 004: teklif yönü)
 -- Koordinatlar etiketleriyle jsonb tutulur; coğrafi sorgular için sütunlar bunlardan üretilir.
 CREATE EXTENSION IF NOT EXISTS postgis;
 

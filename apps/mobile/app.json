@@ -13,7 +13,7 @@
         "expo-image-picker",
         {
           "photosPermission": "Gönderi fotoğrafı seçmek için galerinize erişilir.",
-          "cameraPermission": false,
+          "cameraPermission": "Alım ve teslim kanıt fotoğrafı çekmek için kameraya erişilir.",
           "microphonePermission": false
         }
       ]

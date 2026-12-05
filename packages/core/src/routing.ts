@@ -6,6 +6,8 @@ export interface Leg {
 }
 
 export interface RoutingProvider {
+  /** Gerçek yol mesafesi değil, kaba tahmin: yol çizgisi varsa eşleştirmede çizgiye güvenilir. */
+  estimated?: boolean;
   /** Ardışık her nokta çifti için bir bacak döner. */
   legs(points: Point[]): Promise<Leg[]>;
 }
@@ -22,6 +24,7 @@ export function haversineKm(a: Point, b: Point): number {
 /** OSRM yokken kullanılan kaba tahmin. Gerçek yol mesafesi değildir. */
 export function estimateRouting(roadFactor = 1.25, speedKmh = 70): RoutingProvider {
   return {
+    estimated: true,
     async legs(points) {
       return points.slice(1).map((p, i) => {
         const distanceKm = haversineKm(points[i]!, p) * roadFactor;
