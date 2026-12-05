@@ -24,7 +24,7 @@ export default function SampleOffers({ draft, href }: { draft: Draft; href: stri
         </h3>
         <ul className="perks">
           <li>Yolu uyan sürücüleri puanı ve güven seviyesiyle görürsünüz.</li>
-          <li>Beğendiğinizi seçer, ücreti uygulamadan ödersiniz.</li>
+          <li>Beğendiğinizi seçer, ücreti deneme bakiyenizden ödersiniz; gerçek para alınmaz.</li>
           <li>Paket, alıcının verdiği teslim koduyla teslim edilir.</li>
         </ul>
         <Link className="button wide-button" href={href}>

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { city } from '@yolla/core';
 import { sanitizeImage } from '../src/images.ts';
 import { createStore } from '../src/store.ts';
-import { drain, offerFlow, start, identityInput } from './helpers.ts';
+import { drain, offerFlow, start, identityInput, inHours, PIXEL } from './helpers.ts';
 
 const segment = (marker: number, data: string) => {
   const head = Buffer.from([0xff, marker, 0, 0]);
@@ -66,10 +67,40 @@ test('fotoğrafı yalnızca taraflar görür', async (t) => {
   const own = await get(f.sender);
   assert.equal(own.headers.get('content-type'), 'image/jpeg');
   assert.equal(Buffer.from(await own.arrayBuffer()).includes('GIZLI'), false);
-  // Henüz teklif almamış sürücü göremez; teklif sonrası görür.
+  // Sürücü teklif öncesinde, beklemede ve ödeme beklenirken göremez; kesinleşince görür.
   assert.equal((await get(f.driver)).status, 404);
-  await f.call('POST', `/api/shipments/${created.body.id}/offers`, { tripId: f.tripId }, f.sender);
+  const offer = await f.call('POST', `/api/shipments/${created.body.id}/offers`, { tripId: f.tripId }, f.sender);
+  assert.equal((await get(f.driver)).status, 404);
+  await f.call('POST', `/api/offers/${offer.body.id}/decision`, { accept: true }, f.driver);
+  assert.equal((await get(f.driver)).status, 404);
+  await f.call('POST', `/api/offers/${offer.body.id}/decision`, { accept: true }, f.sender);
   assert.equal((await get(f.driver)).status, 200);
+});
+
+test('ücret blokesi kapalıyken tam adres ve fotoğraf sürücünün kabulüyle açılır', async (t) => {
+  const api = await start(t, false, undefined, undefined, undefined, undefined, null);
+  const driver = await api.account('surucu', ['driver']);
+  const sender = await api.account('gonderici', ['sender']);
+  const trip = await api.call(
+    'POST',
+    '/api/trips',
+    { origin: city('İstanbul'), destination: city('Erzurum'), stops: [city('Bolu'), city('Erzincan')], departAt: inHours(24), capacityKg: 20, capacityLiters: 80, maxDetourKm: 30 },
+    driver,
+  );
+  const shipment = await api.call(
+    'POST',
+    '/api/shipments',
+    { pickup: { ...city('Bolu'), label: 'Gizli sokak 7' }, dropoff: city('Erzincan'), pickupFrom: inHours(23), pickupTo: inHours(40), deliverBy: inHours(72), weightKg: 3, volumeLiters: 10, description: 'kitap', prohibitedDeclaration: true },
+    sender,
+  );
+  const path = `/api/shipments/${shipment.body.id}/photo`;
+  await api.call('POST', path, { data: PIXEL }, sender);
+  const get = async () => (await fetch(api.base + path, { headers: { authorization: `Bearer ${driver}` } })).status;
+  const offer = await api.call('POST', `/api/shipments/${shipment.body.id}/offers`, { tripId: trip.body.id }, sender);
+  const pending = (await api.call('GET', '/api/offers', undefined, driver)).body[0];
+  assert.deepEqual([pending.shipment.pickup.label, pending.shipment.hasPhoto, await get()], ['Bolu', false, 404]);
+  const accepted = await api.call('POST', `/api/offers/${offer.body.id}/decision`, { accept: true }, driver);
+  assert.deepEqual([accepted.body.status, accepted.body.shipment.pickup.label, accepted.body.shipment.hasPhoto, await get()], ['accepted', 'Gizli sokak 7', true, 200]);
 });
 
 test('kendi ilanını iptal eder, başkası edemez, karşı tarafa bildirim gider', async (t) => {

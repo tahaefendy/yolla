@@ -7,6 +7,7 @@ import { api, ApiError, readSession, refreshSessionUser, writeSession, type Offe
 import Footer from '../Footer';
 import Header from '../Header';
 import PageHero from '../PageHero';
+import { useOnNotice } from '../lib/live';
 import { formatTL, type WalletSummary } from '../lib/money';
 import { ErrorText } from '../lib/ui';
 import VerificationPanel from '../identity/VerificationPanel';
@@ -69,6 +70,7 @@ export default function PanelView({ role }: { role: PanelRole }) {
   useEffect(() => {
     reload();
   }, [reload]);
+  useOnNotice(reload);
 
   if (!session) return null;
   const sender = role === 'sender';

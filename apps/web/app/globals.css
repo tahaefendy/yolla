@@ -580,3 +580,13 @@ button.danger-btn:hover:not(:disabled) { background: #b91c1c; border-color: #b91
 .cropper canvas:active { cursor: grabbing; }
 .cropper canvas:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
 .cropper label { width: 288px; max-width: 100%; }
+
+/* Anlık bildirim kutuları */
+.toasts { position: fixed; right: 16px; bottom: 16px; z-index: 1300; display: grid; gap: 8px; width: min(360px, calc(100vw - 32px)); }
+.toast { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; background: var(--card); border: 1px solid var(--accent-line); border-left: 4px solid var(--accent); border-radius: var(--radius); box-shadow: var(--shadow-lg); animation: menu-in 0.16s ease-out; }
+.toast > div { flex: 1; min-width: 0; }
+.toast strong { font-size: 0.875rem; }
+.toast p { margin: 2px 0 6px; color: var(--muted); font-size: 0.8125rem; }
+.toast a { font-size: 0.8125rem; font-weight: 500; }
+button.toast-close { min-height: 28px; width: 28px; padding: 0; background: transparent; border: 0; box-shadow: none; color: var(--muted); font-size: 1.25rem; line-height: 1; }
+button.toast-close:hover:not(:disabled) { background: var(--surface); color: var(--text); }

@@ -124,7 +124,7 @@ function Quote({ token, pickup, dropoff, weight, volume }: { token: string; pick
     const timer = setTimeout(async () => {
       try {
         const fee = await api<Fee>('/quote', { pickup: cityPoint(pickup, 'Alım'), dropoff: cityPoint(dropoff, 'Teslim'), weightKg, volumeLiters }, token);
-        if (!cancelled) setText(`Taşıma ücreti: ${formatTL(fee.amount)} (${fee.distanceKm} km). Sürücü kabul edince bakiyenizden bloke edilir; bakiyeyi web sitesinden yükleyin.`);
+        if (!cancelled) setText(`Taşıma ücreti: ${formatTL(fee.amount)} (${fee.distanceKm} km). Eşleşmeyi ödeyip onayladığınızda bakiyenizden bloke edilir; bakiyeyi web sitesinden yükleyin.`);
       } catch (e) {
         if (!cancelled) setText(e instanceof Error ? e.message : 'Ücret hesaplanamadı.');
       }

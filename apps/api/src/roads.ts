@@ -18,6 +18,8 @@ export interface Roads {
   available: boolean;
   cached(from: Point, to: Point): boolean;
   segment(from: Point, to: Point, priority?: Priority): Promise<RoadPath>;
+  /** `segment` gibi, ama en çok `waitMs` bekler; süre dolarsa undefined ve istek arka planda sürer. */
+  segmentWithin(from: Point, to: Point, waitMs: number, priority?: Priority): Promise<RoadPath | undefined>;
   /**
    * Güzergâhın yol çizgisi (ardışık her nokta çifti için bir parça). Yol sunucusu
    * yoksa, hata verirse veya süre dolarsa undefined; istek arka planda sürer.
@@ -102,22 +104,29 @@ export function createRoads(provider: RoadProvider | undefined, intervalMs = 0):
     return request;
   }
 
+  /** Süre dolarsa undefined; geç gelen hata `work` üzerinde yakalanmış sayılır (race dinler). */
+  async function within<T>(work: Promise<T>, waitMs: number): Promise<T | undefined> {
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<undefined>((resolve) => {
+      limit = setTimeout(resolve, waitMs, undefined);
+    });
+    try {
+      return await Promise.race([work, late]);
+    } finally {
+      clearTimeout(limit);
+    }
+  }
+
+  const segmentWithin = (from: Point, to: Point, waitMs: number, priority: Priority = 'high') => within(segment(from, to, priority), waitMs);
+
   async function path(points: Point[], { waitMs = 10_000, priority = 'high' }: { waitMs?: number; priority?: Priority } = {}) {
     if (!provider) return undefined;
     const all = Promise.all(points.slice(1).map((to, i) => segment(points[i]!, to, priority))).catch((e) => {
       console.error('Yol çizgisi alınamadı', e instanceof Error ? e.message : e);
       return undefined;
     });
-    let limit: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<undefined>((resolve) => {
-      limit = setTimeout(resolve, waitMs, undefined);
-    });
-    try {
-      return await Promise.race([all, late]);
-    } finally {
-      clearTimeout(limit);
-    }
+    return within(all, waitMs);
   }
 
-  return { available: Boolean(provider), cached: (from, to) => done.has(keyOf(from, to)), segment, path };
+  return { available: Boolean(provider), cached: (from, to) => done.has(keyOf(from, to)), segment, segmentWithin, path };
 }

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, readSession, refreshSessionUser, writeSession, type Session, type User } from '../lib/api';
+import { useOnNotice } from '../lib/live';
 import { Avatar, AvatarEditor } from '../lib/avatar';
 import Footer from '../Footer';
 import Header from '../Header';
@@ -42,6 +43,7 @@ export default function Account() {
       router.replace('/giris');
     }
   }, [session, router]);
+  useOnNotice(load);
 
   useEffect(() => {
     run(load);

@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { api, readSession, writeSession, type Notice, type Session } from './lib/api';
+import { api, readSession, writeSession, type Session } from './lib/api';
+import { Toasts, useNotices } from './lib/live';
 import { Avatar } from './lib/avatar';
 
 export function Logo() {
@@ -19,31 +20,6 @@ export function Logo() {
   );
 }
 
-const UNREAD_EVERY_MS = 60_000;
-
-/** Okunmamış uygulama içi bildirim sayısı; sayfa değişince ve dakikada bir yenilenir. */
-function useUnread(session: Session | null, path: string) {
-  const [unread, setUnread] = useState(0);
-  useEffect(() => {
-    if (!session) return setUnread(0);
-    let cancelled = false;
-    const load = () =>
-      api<{ unread: number; items: Notice[] }>('/notifications', undefined, session.token)
-        .then((r) => !cancelled && setUnread(r.unread))
-        .catch(() => {});
-    load();
-    const timer = setInterval(load, UNREAD_EVERY_MS);
-    const changed = (e: Event) => setUnread((e as CustomEvent<number>).detail);
-    window.addEventListener('yolla:unread', changed);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-      window.removeEventListener('yolla:unread', changed);
-    };
-  }, [session, path]);
-  return unread;
-}
-
 const initials = (name: string) =>
   name
     .trim()
@@ -53,7 +29,8 @@ const initials = (name: string) =>
     .join('') || '?';
 
 const ICON: Record<string, string> = {
-  '/panel': 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z',
+  '/panel/gonderici': 'M21 8 12 3 3 8v8l9 5 9-5V8ZM3 8l9 5 9-5M12 13v8',
+  '/panel/surucu': 'M5 11l2-5h10l2 5M3 11h18v6H3zM6 17v2M18 17v2M7 14h.01M17 14h.01',
   '/panel/bakiye': 'M3 7h18v12H3zM3 11h18M7 15h3',
   '/bildirimler': 'M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0',
   '/hesap': 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-8 9a8 8 0 0 1 16 0',
@@ -79,7 +56,7 @@ export default function Header({ children }: { children?: ReactNode }) {
     return () => window.removeEventListener('yolla:session', sync);
   }, [path]);
   useEffect(() => setOpen(false), [path]);
-  const unread = useUnread(session, path);
+  const { unread, toasts, dismiss } = useNotices(session, path);
 
   // Dışarı tıklayınca veya Esc ile kapanır; açılınca ilk öğeye odaklanır.
   useEffect(() => {
@@ -126,6 +103,7 @@ export default function Header({ children }: { children?: ReactNode }) {
   );
 
   return (
+    <>
     <header className="topbar">
       <a className="skip" href="#icerik">
         İçeriğe geç
@@ -181,7 +159,8 @@ export default function Header({ children }: { children?: ReactNode }) {
               </div>
               {children && <div className="menu-page">{children}</div>}
               <div className="menu-group">
-                {item('/panel', 'Panelim')}
+                {item('/panel/gonderici', 'Gönderici paneli')}
+                {item('/panel/surucu', 'Sürücü paneli')}
                 {item('/bildirimler', 'Bildirimler', unread > 0 && <span className="badge">{unread}</span>)}
                 {item('/panel/bakiye', 'Bakiye')}
                 {item('/hesap', 'Hesabım')}
@@ -211,5 +190,7 @@ export default function Header({ children }: { children?: ReactNode }) {
         )
       )}
     </header>
+    <Toasts items={toasts} dismiss={dismiss} />
+    </>
   );
 }

@@ -38,8 +38,8 @@ export function offerRoutes(on: Register, ctx: Context) {
       ctx.approved(trip.driverId, 'driver') &&
       ctx.approved(shipment.senderId, 'sender');
     const { delivery, escrow, tracking, shareLink, proofs, lateCancelAt, initiator = 'sender', ...rest } = offer;
-    // Teklifi sürücü gönderdiyse, gönderici kabul edene kadar tam nokta ve fotoğraf paylaşılmaz.
-    const veiled = side === 'driver' && initiator === 'driver' && offer.status !== 'accepted' && offer.status !== 'delivered';
+    // Teklifin yönü ne olursa olsun sürücü tam noktayı ve fotoğrafı yalnızca teklif kesinleşince görür.
+    const veiled = side === 'driver' && !ctx.unlocked(offer);
     const mine = db.ratings.find((r) => r.offerId === offer.id && r.byId === u.id);
     const theirs = db.ratings.find((r) => r.offerId === offer.id && r.forId === u.id);
     return {

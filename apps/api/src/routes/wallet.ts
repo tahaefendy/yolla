@@ -87,6 +87,16 @@ export function walletRoutes(on: Register, ctx: Context) {
     if (!identityApproved(u)) throw new HttpError(403, 'Kimlik doğrulaması onaylanmadan bu işlem yapılamaz');
   };
 
+  /**
+   * Çekilebilecek en küçük tutar. Silme talebi bekleyen hesapta kalan bakiye asgari tutarın
+   * altındaysa tamamı (yalnızca tamamı) çekilebilir; yoksa hesap hiç silinemezdi.
+   */
+  const minWithdrawal = (u: User) => {
+    const rest = wallet.balance(u.id);
+    const closing = db.deletions.some((r) => r.userId === u.id && r.status === 'pending');
+    return closing && rest > 0 ? Math.min(MIN_WITHDRAWAL, rest) : MIN_WITHDRAWAL;
+  };
+
   const view = (u: User) => ({
     ...wallet.summary(u.id),
     entries: db.ledger
@@ -98,7 +108,8 @@ export function walletRoutes(on: Register, ctx: Context) {
     withdrawals: db.withdrawals.filter((w) => w.userId === u.id).slice(-50).reverse().map(ownWithdrawal),
     limits: LIMITS,
     provider: ctx.payments ? { name: ctx.payments.name, live: ctx.payments.live } : null,
-    canWithdraw: u.roles.includes('driver'),
+    canWithdraw: identityApproved(u),
+    minWithdrawal: minWithdrawal(u),
   });
 
   on('GET', '/api/wallet', 'user', ({ user }) => view(user!));
@@ -150,10 +161,11 @@ export function walletRoutes(on: Register, ctx: Context) {
     return { payment: publicPayment(p), ...wallet.summary(user!.id) };
   });
 
-  on('POST', '/api/wallet/withdrawals', 'driver', ({ body, user }) => {
+  /** Gönderici de sürücü de yalnızca kullanılabilir bakiyesini çeker; bloke tutarlar bakiyede zaten yoktur. */
+  on('POST', '/api/wallet/withdrawals', 'user', ({ body, user }) => {
     const u = user!;
     requireIdentity(u);
-    const amount = kurus(body.amount, 'amount', MIN_WITHDRAWAL, MAX_BALANCE);
+    const amount = kurus(body.amount, 'amount', minWithdrawal(u), MAX_BALANCE);
     const iban = normalizeIban(body.iban);
     const open = db.withdrawals.filter((w) => w.userId === u.id && (w.status === 'pending' || w.status === 'approved'));
     if (open.length >= MAX_OPEN_WITHDRAWALS) throw new HttpError(409, `En fazla ${MAX_OPEN_WITHDRAWALS} açık çekim talebi olabilir`);

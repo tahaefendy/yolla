@@ -95,7 +95,7 @@ Kayıt, kimlik bilgileri olmadan tamamlanmaz. **Her kayıt ve her yeniden başvu
 
 ## Bakiye (test modu)
 
-**Gerçek para hareketi yoktur.** `/panel/bakiye`: gönderici ve sürücü bakiye yükler ve görür; sürücü çekim talebi açar. Ödeme sağlayıcısı yalnızca `DEV_MODE=true` iken bağlanan sahte sağlayıcıdır: `/odeme/test` ekranı iyzico ödeme sayfasının yerini tutar, kart bilgisi istemez, dış istek yapmaz. Yayın modunda yükleme kapalıdır. iyzico'ya geçiş adımları `apps/api/src/payments.ts` başındaki nottadır.
+**Gerçek para hareketi yoktur.** `/panel/bakiye`: gönderici ve sürücü bakiye yükler, görür ve kullanılabilir bakiyesi için yönetici onaylı çekim talebi açar (silme talebi beklerken asgari tutarın altında kalan bakiyenin tamamı çekilebilir). Ödeme sağlayıcısı yalnızca `DEV_MODE=true` iken bağlanan sahte sağlayıcıdır: `/odeme/test` ekranı iyzico ödeme sayfasının yerini tutar, kart bilgisi istemez, dış istek yapmaz. Yayın modunda yükleme kapalıdır. iyzico'ya geçiş adımları `apps/api/src/payments.ts` başındaki nottadır.
 
 - Tutarlar kuruş cinsinden tam sayıdır; bakiye değişmez defter satırlarının toplamıdır ve eksiye düşemez.
 - Yükleme sonucu sunucudan sağlayıcıya sorulur; aynı ödeme bir kez işlenir.

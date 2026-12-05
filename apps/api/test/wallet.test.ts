@@ -70,7 +70,7 @@ test('test ödemesiyle yükleme: tek kez işlenir, eşzamanlı sonuç sorgusu ç
   assert.equal(w.entries.length, 1);
   assert.equal(w.payments[0].token, undefined);
   assert.equal(w.provider.live, false);
-  assert.equal(w.canWithdraw, false);
+  assert.deepEqual([w.canWithdraw, w.minWithdrawal], [true, 5_000]);
   // Karar sonradan değişmez.
   await f.call('POST', `/api/payments/test/${payToken}`, { approve: false }, f.sender);
   assert.equal((await f.complete(f.sender, paymentId)).body.available, 25_050);
@@ -113,7 +113,8 @@ test('sürücü çekim talebi tutarı bloke eder; iptal, ret, onay ve ödeme def
 
   const request = (amount: unknown, iban: unknown = IBAN, token = f.driver) =>
     f.call('POST', '/api/wallet/withdrawals', { amount, iban }, token);
-  assert.equal((await request(5_000, IBAN, f.sender)).status, 403);
+  // Başkasının bakiyesinden çekilemez: gönderici yalnızca kendi (boş) bakiyesini görür.
+  assert.match((await request(5_000, IBAN, f.sender)).body.error, /Yetersiz bakiye/);
   assert.equal((await request(4_999)).status, 400);
   assert.equal((await request(5_000, 'TR000000000000000000000000')).status, 400);
   assert.equal((await request(10_001)).status, 409);
@@ -254,6 +255,58 @@ test('doğrulanmamış hesaba bakiye işlenmez; düzeltme bakiye üst sınırın
   assert.equal((await adjust(senderId, 1_000_000)).status, 200);
   assert.equal((await adjust(senderId, 1_000_000)).status, 200);
   assert.equal((await adjust(senderId, 1)).status, 409);
+});
+
+test('gönderici yalnızca kullanılabilir bakiyesini çeker; bekleyen yükleme, onaysız ve askıdaki hesap çekemez', async (t) => {
+  const f = await setup(t);
+  const senderId = f.idOf('gonderici@gmail.com');
+  const user = f.store.data.users.find((u) => u.id === senderId)!;
+  const request = (amount: number) => f.call('POST', '/api/wallet/withdrawals', { amount, iban: IBAN }, f.sender);
+  const { paymentId } = await f.topup(f.sender, 12_000);
+  await f.call('POST', '/api/wallet/topups', { amount: 50_000 }, f.sender);
+  await f.complete(f.sender, paymentId);
+  assert.equal((await request(12_001)).status, 409);
+  assert.equal((await request(4_999)).status, 400);
+
+  user.identity!.status = 'pending';
+  assert.equal((await request(5_000)).status, 403);
+  assert.equal((await f.wallet(f.sender)).canWithdraw, false);
+  user.identity!.status = 'approved';
+
+  const both = await Promise.all([request(8_000), request(8_000)]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+  assert.deepEqual([(await f.wallet(f.sender)).available, (await f.wallet(f.sender)).held], [4_000, 8_000]);
+  const w = f.store.data.withdrawals[0]!;
+  const decide = () => f.call('POST', `/api/admin/withdrawals/${w.id}/decision`, { approve: true, note: 'uygun' }, f.admin);
+  user.suspended = true;
+  assert.equal((await decide()).status, 409);
+  assert.equal((await request(4_000)).status, 401);
+  user.suspended = false;
+});
+
+test('silme talebi bekleyen hesap asgari tutarın altındaki bakiyenin tamamını çeker ve silinebilir', async (t) => {
+  const f = await setup(t);
+  const senderId = f.idOf('gonderici@gmail.com');
+  await f.call('POST', `/api/admin/users/${senderId}/balance`, { amount: 1_234, note: 'deneme' }, f.admin);
+  const request = (amount: number) => f.call('POST', '/api/wallet/withdrawals', { amount, iban: IBAN }, f.sender);
+  const open = () => f.call('POST', '/api/account/deletion', { password: 'deneme-parolasi-123' }, f.sender);
+  assert.equal((await request(1_234)).status, 400);
+  assert.equal((await open()).status, 200);
+  await f.call('POST', '/api/account/deletion/withdraw', {}, f.sender);
+  assert.equal((await request(1_234)).status, 400);
+  assert.equal((await open()).status, 200);
+  assert.equal((await f.wallet(f.sender)).minWithdrawal, 1_234);
+  // Yalnızca tamamı: parça parça küçük talep açılamaz, bakiye aşılamaz.
+  assert.equal((await request(1_000)).status, 400);
+  assert.equal((await request(1_235)).status, 409);
+  const w = await request(1_234);
+  assert.equal(w.status, 200, JSON.stringify(w.body));
+  assert.equal((await request(1_234)).status, 400);
+  assert.match((await f.erase(f.sender)).body.error, /çekim talebi/);
+  await f.call('POST', `/api/admin/withdrawals/${w.body.id}/decision`, { approve: true, note: 'uygun' }, f.admin);
+  await f.call('POST', `/api/admin/withdrawals/${w.body.id}/paid`, { reference: 'DEKONT-3' }, f.admin);
+  assert.equal((await f.erase(f.sender)).status, 200);
+  assert.deepEqual((await f.call('GET', '/api/admin/finance', undefined, f.admin)).body.issues, []);
 });
 
 test('bakiyesi, açık çekimi veya bekleyen ödemesi olan hesap silinemez', async (t) => {

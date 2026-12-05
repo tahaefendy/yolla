@@ -38,7 +38,6 @@ export default function OfferCard({ offer, token, realShipments, reload }: Props
   const initiator = offer.initiator ?? 'sender';
   // Sürücü kabul etti, gönderici henüz ödemedi.
   const waiting = offer.status === 'pending' && Boolean(offer.driverAcceptedAt);
-  const live = offer.status === 'pending' || offer.status === 'accepted' || offer.status === 'delivered';
 
   const act = (path: string, body: unknown, done = '') =>
     run(async () => {
@@ -96,7 +95,13 @@ export default function OfferCard({ offer, token, realShipments, reload }: Props
       {offer.deliveryCode && offer.status === 'accepted' ? (
         <T>Teslim kodu: {offer.deliveryCode}. Yalnızca alıcıya verin.</T>
       ) : null}
-      {driver && offer.shipment.hasPhoto && live ? (
+      {driver && offer.status === 'pending' ? (
+        <T muted>
+          Şimdilik alım ve teslim yeri il / ilçe olarak görünür. Tam adres ve paket fotoğrafı teklif kesinleşince (ücretli
+          gönderide göndericinin ödemesinden sonra) açılır.
+        </T>
+      ) : null}
+      {driver && offer.shipment.hasPhoto ? (
         photo ? (
           <Image
             accessibilityLabel="Gönderi fotoğrafı"

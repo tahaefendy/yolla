@@ -8,7 +8,7 @@ const SCENE_MS = 4200;
 const SCENES = [
   'Gönderici telefondan paketin nereden nereye gideceğini seçer.',
   'O yöne giden sürücülerden teklifler gelir.',
-  'Beğendiği teklifi seçer, ücreti uygulamadan öder.',
+  'Beğendiği teklifi seçer, ücreti deneme bakiyesinden öder.',
   'Sürücüyle buluşur, paketi teslim eder.',
   'Sürücü zaten gideceği yola çıkar.',
   'Varınca paketi alıcıya teslim kodu ile verir.',

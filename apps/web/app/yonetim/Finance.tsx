@@ -104,7 +104,7 @@ function Withdrawals(props: SectionProps) {
   return (
     <>
       <Filters>
-        <SearchBox label="Sürücü, IBAN son 4 hane veya dekont" value={q} onChange={setQ} />
+        <SearchBox label="Ad, IBAN son 4 hane veya dekont" value={q} onChange={setQ} />
         <Select label="Durum" value={status} onChange={setStatus} options={{ open: 'Açık talepler', all: 'Tümü', ...WITHDRAWAL_STATUS }} />
       </Filters>
       {list.length === 0 && <p className="empty">Eşleşen çekim talebi yok.</p>}

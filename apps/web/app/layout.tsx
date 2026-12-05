@@ -6,7 +6,7 @@ import './features.css';
 
 export const metadata: Metadata = {
   title: 'Yolla',
-  description: 'İstanbul–Erzurum yolunda sürücü ve gönderici eşleşme denemesi .',
+  description: 'Türkiye içinde sürücü ve gönderici eşleşme denemesi.',
 };
 
 export default function Layout({ children }: { children: ReactNode }) {

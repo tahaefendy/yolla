@@ -75,6 +75,10 @@ export default function DeletionSection({ me, token }: { me: User; token: string
                   <li key={b}>{b}</li>
                 ))}
               </ul>
+              <p className="muted">
+                Kalan bakiyeniz için <a href="/panel/bakiye">Bakiyem</a> sayfasından çekim talebi açın; asgari tutarın altındaysa
+                tamamını çekebilirsiniz.
+              </p>
             </>
           )}
           <Confirm
@@ -91,7 +95,8 @@ export default function DeletionSection({ me, token }: { me: User; token: string
             Onaylanınca adınız, e-postanız, telefonunuz, profil ve gönderi fotoğraflarınız silinir; açık ilan ve teklifleriniz kapanır.
             Teklif geçmişiniz yoksa kimlik belgeleriniz de silinir; varsa kimlik kaydınız olası yasal inceleme için şifreli saklanır.
             Teslimat kanıt fotoğrafları ve yorumsuz puanlar kayıtta kalır. Bakiyeniz, bloke ücretiniz, açık çekiminiz veya süren bir
-            taşımanız varken talep onaylanamaz.
+            taşımanız varken talep onaylanamaz. Bakiyenizi <a href="/panel/bakiye">Bakiyem</a> sayfasından çekebilirsiniz;
+            silme talebi beklerken kalan tutar asgari çekim sınırının altında olsa da tamamı çekilebilir.
           </p>
           {state && state.blockers.length > 0 && (
             <ul>

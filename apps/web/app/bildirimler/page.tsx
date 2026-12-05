@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, readSession, when, writeSession, type Notice, type Session } from '../lib/api';
+import { useOnNotice } from '../lib/live';
 import Footer from '../Footer';
 import Header from '../Header';
 import PageHero from '../PageHero';
@@ -56,6 +57,7 @@ export default function Notifications() {
       router.replace('/giris');
     }
   }, [session, router, apply]);
+  useOnNotice(load);
 
   useEffect(() => {
     if (session) run(load);

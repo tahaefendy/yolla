@@ -77,7 +77,8 @@ export default function AccountScreen({ session, onLogout }: { session: Session;
         <T title>Hesabımı sil</T>
         <T>
           Talebiniz en geç 7 gün içinde yönetici tarafından sonuçlandırılır. Bakiyeniz, bloke ücretiniz, açık çekiminiz veya süren
-          bir taşımanız varken onaylanamaz.
+          bir taşımanız varken onaylanamaz. Bakiyenizi web sitesindeki Bakiyem sayfasından çekebilirsiniz; silme talebi beklerken
+          kalan tutar asgari çekim sınırının altında olsa da tamamı çekilebilir.
         </T>
         {deletion?.status === 'pending' ? (
           <>

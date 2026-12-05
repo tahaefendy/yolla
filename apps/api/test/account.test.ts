@@ -65,9 +65,28 @@ test('bakiyesi ücreti karşılamayan gönderici teklif gönderemez; teklif anı
 test('sürücünün kabulü kesinleşmez: gönderici ödeyip onaylayınca bloke edilir ve bilgiler açılır', async (t) => {
   const f = await setup(t);
   fund(f.store, 'gonderici@gmail.com');
+  const photo = `/api/shipments/${f.shipmentId}/photo`;
+  assert.equal((await f.call('POST', photo, { data: PIXEL }, f.sender)).status, 200);
+  const exact = f.store.data.shipments[0]!;
+  Object.assign(exact, { pickup: { ...exact.pickup, lat: exact.pickup.lat + 0.0137, label: 'Gizli sokak 7' } });
+  /** Sürücünün gördüğü: tam nokta ve fotoğraf kapalı mı. */
+  const veiled = async (view: any) => {
+    const text = JSON.stringify(view);
+    assert.equal(text.includes('Gizli sokak') || text.includes(String(exact.pickup.lat)), false, text);
+    assert.equal(view.shipment.hasPhoto, false);
+    assert.equal((await f.get(photo, f.driver)).status, 404);
+  };
   const id = (await f.offer()).body.id as string;
+  await veiled(await f.mine(id, f.driver));
+  assert.equal((await f.mine(id, f.sender)).shipment.pickup.label, 'Gizli sokak 7');
+  assert.equal((await f.get(photo, f.sender)).status, 200);
   f.sent.length = 0;
   const first = await f.decide(id, f.driver);
+  await veiled(first.body);
+  await veiled(await f.mine(id, f.driver));
+  for (const path of ['/api/notifications', `/api/trips/${f.tripId}/matches`]) {
+    assert.equal(JSON.stringify((await f.call('GET', path, undefined, f.driver)).body).includes('Gizli sokak'), false, path);
+  }
   assert.equal(first.status, 200, JSON.stringify(first.body));
   assert.equal(first.body.status, 'pending');
   assert.ok(first.body.driverAcceptedAt);
@@ -94,7 +113,12 @@ test('sürücünün kabulü kesinleşmez: gönderici ödeyip onaylayınca bloke 
   assert.equal(f.row(id).status, 'accepted');
   assert.equal(f.holds().length, 1);
   assert.deepEqual(f.sent, ['surucu@gmail.com Ödeme yapıldı: taşıma kesinleşti']);
-  assert.ok((await f.mine(id, f.driver)).counterpart.phone);
+  const paid = await f.mine(id, f.driver);
+  assert.ok(paid.counterpart.phone);
+  assert.deepEqual([paid.shipment.pickup.label, paid.shipment.hasPhoto], ['Gizli sokak 7', true]);
+  assert.equal((await f.get(photo, f.driver)).status, 200);
+  // Kapanan teklifte yeniden kapanır.
+  await veiled((await f.call('POST', `/api/offers/${id}/refuse`, {}, f.driver)).body);
 });
 
 test('ödeme bekleyen kabul: vazgeçme, geri çekme, süre geçmesi ve iptal para hareketi yaratmaz', async (t) => {

@@ -37,6 +37,18 @@ test('yol ucu: doğrulama, önbellek ve hata', async (t) => {
   assert.equal(calls, 2);
 });
 
+test('yol ucu: sağlayıcı veya sıra gecikirse vekil sınırından önce 504; yol sonradan önbellekten gelir', async (t) => {
+  const waiting: (() => void)[] = [];
+  const api = await start(t, false, undefined, () => new Promise((resolve) => waiting.push(() => resolve({ distanceKm: 1, durationMin: 1, line: [[41, 29], [40, 30]] }))), undefined, undefined, undefined, undefined, 50);
+  const paths = ['/api/road?from=41,29&to=40,30', '/api/road?from=40,30&to=39,31', '/api/road?from=39,31&to=38,32', '/api/road?from=38,32&to=37,33', '/api/road?from=37,33&to=36,34'];
+  // Eşzamanlılık sınırının ötesindeki istek sırada beklerken de yanıtlanır.
+  const results = await Promise.all(paths.map((p) => api.call('GET', p)));
+  assert.deepEqual(results.map((r) => r.status), [504, 504, 504, 504, 504]);
+  waiting.shift()!();
+  await new Promise((r) => setImmediate(r));
+  assert.equal((await api.call('GET', paths[0]!)).status, 200);
+});
+
 test('yol sunucusu yoksa 503', async (t) => {
   const api = await start(t, false);
   assert.equal((await api.call('GET', '/api/road?from=41,29&to=40,30')).status, 503);

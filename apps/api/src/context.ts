@@ -29,6 +29,8 @@ export interface Deps {
   road?: RoadProvider;
   /** Yol sunucusuna ardışık istekler arasındaki en kısa süre (paylaşılan deneme sunucusu için). */
   roadIntervalMs?: number;
+  /** Harita yol isteğinin en uzun bekleyişi; vekilin 30 saniyelik sınırının altında kalmalı. */
+  roadWaitMs?: number;
   config: Config;
   notifier: Notifier;
   blobs: Blobs;
@@ -247,6 +249,12 @@ export function createContext(deps: Deps) {
   const wallet = createWallet(db);
   const escrow = createEscrow({ db, wallet, log, inApp, required: Boolean(deps.payments) || deps.config.realShipments });
 
+  /**
+   * Teklif kesinleşmiş mi (ücret gerekiyorsa gönderici ödemiş). Sürücüye tam alım / teslim
+   * noktası ve paket fotoğrafı yalnızca bu durumda verilir; beklemede veya kapanmış teklifte verilmez.
+   */
+  const unlocked = (o: Offer) => o.status === 'accepted' || o.status === 'delivered';
+
   /** Teslim alınmış, henüz teslim edilmemiş paket. */
   const carried = (o: Offer) => o.status === 'accepted' && Boolean(o.pickedUpAt);
 
@@ -348,6 +356,7 @@ export function createContext(deps: Deps) {
     wallet,
     escrow,
     inApp,
+    unlocked,
     carried,
     stopTracking,
     completeDelivery,

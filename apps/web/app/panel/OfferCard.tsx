@@ -143,11 +143,15 @@ export default function OfferCard({ offer, token, realShipments, escrow, balance
         </p>
       )}
       {pending && departed && <p className="offer-note">Yolculuğun çıkış zamanı geçti; teklif artık kesinleşemez.</p>}
-      {driver && sentByMe && offer.status === 'pending' && <p className="offer-note">Tam adres ve fotoğraf, gönderici kabul edince görünür.</p>}
+      {driver && pending && (
+        <p className="offer-note">
+          Şimdilik alım ve teslim yeri il / ilçe olarak görünür. Tam adres ve paket fotoğrafı, {escrow && offer.shipment.fee ? 'gönderici ödeyip teklif kesinleşince' : 'teklif kabul edilip kesinleşince'} açılır.
+        </p>
+      )}
       {driver && (offer.status === 'pending' || offer.status === 'accepted') && (
         <RiskWarning text={offer.shipment.description} audience="driver" />
       )}
-      {driver && offer.shipment.hasPhoto && ['pending', 'accepted', 'delivered'].includes(offer.status) && (
+      {driver && offer.shipment.hasPhoto && (
         <PhotoView shipmentId={offer.shipmentId} token={token} />
       )}
       {offer.lateCancel && <p className="offer-note">Bu iptal alıma {TRUST.lateCancelHours} saatten az kala yapıldı; güven puanınıza yansıdı.</p>}

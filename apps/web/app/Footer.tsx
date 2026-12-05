@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import FooterAccount from './FooterAccount';
 import { Logo } from './Header';
 import { SITE } from './lib/site';
 import './footer.css';
@@ -10,15 +11,6 @@ const COLUMNS: { title: string; links: [string, string][] }[] = [
       ['/#nasil', 'Nasıl çalışır?'],
       ['/#planla', 'Hemen deneyin'],
       ['/#sorular', 'Sık sorulan sorular'],
-    ],
-  },
-  {
-    title: 'Hesap',
-    links: [
-      ['/giris', 'Giriş yap'],
-      ['/giris?kayit=1', 'Kayıt ol'],
-      ['/panel', 'Panelim'],
-      ['/panel/bakiye', 'Bakiye'],
     ],
   },
 ];
@@ -75,6 +67,7 @@ export default function Footer({ compact }: { compact?: boolean }) {
             </ul>
           </nav>
         ))}
+        <FooterAccount />
         <div className="footer-contact">
           <p className="footer-title">İletişim</p>
           <dl>

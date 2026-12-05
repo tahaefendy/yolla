@@ -226,13 +226,8 @@ export function listingRoutes(on: Register, ctx: Context) {
       shipment &&
       (shipment.senderId === user!.id ||
         user!.roles.includes('admin') ||
-        db.offers.some(
-          (o) =>
-            o.shipmentId === shipment.id &&
-            // Sürücünün kendi gönderdiği teklif, gönderici kabul edene kadar fotoğrafı açmaz.
-            ((o.status === 'pending' && o.initiator !== 'driver') || o.status === 'accepted' || o.status === 'delivered') &&
-            ctx.parties(o).trip.driverId === user!.id,
-        ));
+        // Sürücü fotoğrafı yalnızca kesinleşen teklifte görür.
+        db.offers.some((o) => o.shipmentId === shipment.id && ctx.unlocked(o) && ctx.parties(o).trip.driverId === user!.id));
     const bytes = allowed && shipment.photoId ? await ctx.blobs.get(shipment.photoId) : null;
     if (!bytes) throw new HttpError(404, 'Fotoğraf bulunamadı');
     return new Binary(imageType(bytes), bytes);
@@ -268,7 +263,7 @@ export function listingRoutes(on: Register, ctx: Context) {
   });
 
   /**
-   * Sürücünün yolculuğuna uyan açık gönderiler. Kabulden önce alım ve teslim yeri yalnızca
+   * Sürücünün yolculuğuna uyan açık gönderiler. Teklif kesinleşene kadar alım ve teslim yeri yalnızca
    * il / ilçe olarak verilir; iletişim, tam nokta ve fotoğraf yoktur.
    */
   on('GET', '/api/trips/:id/matches', 'driver', async ({ params, user }) => {

@@ -55,6 +55,7 @@ export async function start(
   payments: PaymentProvider | null = testPayments(),
   /** Kopya istek koruması: çoğu test alttaki denetimleri sınadığı için kapalıdır (bkz. repeat.test.ts). */
   repeatGuard: Deps['repeatGuard'] = false,
+  roadWaitMs?: number,
 ) {
   const blobs = memoryBlobs();
   const sent: string[] = [];
@@ -62,6 +63,7 @@ export async function start(
     store,
     routing: estimateRouting(),
     road,
+    roadWaitMs,
     config: { devMode: true, realShipments, adminEmail: 'yonetici@gmail.com' },
     blobs,
     dataKey,

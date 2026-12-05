@@ -6,6 +6,7 @@ import Footer from '../../Footer';
 import Header from '../../Header';
 import PageHero from '../../PageHero';
 import { api, ApiError, readSession, when, writeSession, type Session } from '../../lib/api';
+import { useOnNotice } from '../../lib/live';
 import {
   ENTRY_KIND,
   formatTL,
@@ -29,6 +30,8 @@ interface WalletView extends WalletSummary {
   limits: Limits;
   provider: Provider | null;
   canWithdraw: boolean;
+  /** Bu hesap için şu an geçerli en küçük çekim tutarı, kuruş. */
+  minWithdrawal: number;
 }
 
 const QUICK = [10_000, 25_000, 50_000, 100_000];
@@ -56,6 +59,7 @@ export default function WalletPage() {
       router.replace('/giris');
     }
   }, [session, router]);
+  useOnNotice(load);
 
   // Ödeme sayfasından dönüş: sonuç tarayıcıdan değil, sunucudan sağlayıcıya sorularak işlenir.
   useEffect(() => {
@@ -92,7 +96,7 @@ export default function WalletPage() {
       <PageHero
         eyebrow={['Cüzdan', testMode ? 'test modu · gerçek para yok' : undefined]}
         title="Bakiyem"
-        description="Bakiye yükleyin, taşıma ücretlerini güvenle ödeyin, kazancınızı IBAN'ınıza çekin."
+        description="Bakiye yükleyin, taşıma ücretlerini güvenle ödeyin, kullanılabilir bakiyenizi IBAN'ınıza çekin."
         aside={
           wallet && (
             <div className="hero-figure">
@@ -278,6 +282,9 @@ function Topup({ token, wallet }: { token: string; wallet: WalletView }) {
 function WithdrawForm({ token, wallet, reload }: { token: string; wallet: WalletView; reload: () => Promise<void> }) {
   const { busy, error, run } = useAction();
   const [done, setDone] = useState('');
+  const { available, minWithdrawal, limits } = wallet;
+  // Silme talebi beklerken asgari tutarın altında kalan bakiyenin yalnızca tamamı çekilir.
+  const remainder = minWithdrawal < limits.minWithdrawal;
 
   function submit(e: FormEvent<HTMLFormElement>) {
     const f = formValues(e);
@@ -295,13 +302,23 @@ function WithdrawForm({ token, wallet, reload }: { token: string; wallet: Wallet
   return (
     <form className="card" onSubmit={submit}>
       <h2>Para çek</h2>
-      <Field label="Tutar (TL)" name="amount" inputMode="decimal" placeholder="ör. 500" />
+      <Field
+        key={remainder ? available : 'free'}
+        label="Tutar (TL)"
+        name="amount"
+        inputMode="decimal"
+        placeholder="ör. 500"
+        defaultValue={remainder ? (available / 100).toFixed(2).replace('.', ',') : undefined}
+        readOnly={remainder}
+      />
       <Field label="IBAN" name="iban" autoComplete="off" placeholder="TR.. .... .... .... .... .... .." maxLength={34} />
       <p className="muted">
-        En az {formatTL(wallet.limits.minWithdrawal)}, en çok kullanılabilir bakiyeniz ({formatTL(wallet.available)}). IBAN
-        hesap sahibi kimliğinizdeki adla aynı olmalı. Talep yönetici onayından sonra ödenir.
+        {remainder
+          ? `Hesap silme talebiniz beklediği için kalan bakiyenizin tamamını (${formatTL(available)}) çekebilirsiniz.`
+          : `En az ${formatTL(limits.minWithdrawal)}, en çok kullanılabilir bakiyeniz (${formatTL(available)}). Bloke tutarlar ve sonucu bekleyen yüklemeler çekilemez.`}{' '}
+        IBAN hesap sahibi kimliğinizdeki adla aynı olmalı. Talep yönetici onayından sonra ödenir.
       </p>
-      <button disabled={busy || wallet.available < wallet.limits.minWithdrawal}>Çekim talebi oluştur</button>
+      <button disabled={busy || available < minWithdrawal}>Çekim talebi oluştur</button>
       {done && (
         <p className="success" role="status">
           {done}
