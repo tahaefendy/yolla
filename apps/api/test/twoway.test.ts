@@ -225,6 +225,7 @@ test('gönderici yolu üzerindeki sürücüyü bulur ve teklif gönderir; güzer
   const matches = await m.call('GET', `/api/shipments/${m.shipmentId}/matches`, undefined, m.sender);
   assert.equal(matches.body[0].onRoute, true, JSON.stringify(matches.body));
   assert.equal((await m.call('GET', `/api/shipments/${m.reverseId}/matches`, undefined, m.sender)).body.length, 0);
+  fund(m.store, 'gonderici@gmail.com');
   const offer = await m.call('POST', `/api/shipments/${m.shipmentId}/offers`, { tripId: m.tripId }, m.sender);
   assert.equal(offer.body.initiator, 'sender');
   assert.equal((await m.call('POST', `/api/offers/${offer.body.id}/decision`, { accept: true }, m.sender)).status, 403);
@@ -262,5 +263,7 @@ test('teklif yönü PostgreSQL’de korunur; yönü olmayan eski satır gönderi
   assert.equal((await m.call('GET', '/api/offers', undefined, m.driver)).body[0].initiator, 'sender');
   fund(m.store, 'gonderici@gmail.com');
   assert.equal((await m.call('POST', `/api/offers/${offer.body.id}/decision`, { accept: true }, m.sender)).status, 403);
-  assert.equal((await m.call('POST', `/api/offers/${offer.body.id}/decision`, { accept: true }, m.driver)).body.status, 'accepted');
+  const waiting = await m.call('POST', `/api/offers/${offer.body.id}/decision`, { accept: true }, m.driver);
+  assert.deepEqual([waiting.body.status, Boolean(waiting.body.driverAcceptedAt)], ['pending', true]);
+  assert.equal((await m.call('POST', `/api/offers/${offer.body.id}/decision`, { accept: true }, m.sender)).body.status, 'accepted');
 });

@@ -172,7 +172,7 @@ export default function Home() {
         <section className="band planner-band" id="planla" aria-labelledby="planla-baslik">
           <header className="section-head">
             <span className="eyebrow-pill">
-              <b>Hemen deneyin</b> kayıt gerekmez
+              <b>Hemen deneyin</b>
             </span>
             <h2 id="planla-baslik">Nereden nereye?</h2>
             <p>Soruları tek tek yanıtlayın; sonunda tahmini ücreti ve güzergâhınıza uyan ilanları görün.</p>

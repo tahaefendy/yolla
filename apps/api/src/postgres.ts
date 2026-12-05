@@ -47,6 +47,8 @@ const TABLES: Table[] = [
         identity: u.identity ? json(u.identity) : null,
         push_tokens: [...(u.pushTokens ?? [])],
         vehicle: u.vehicle ? json(u.vehicle) : null,
+        avatar_id: u.avatarId ?? null,
+        driver_application: u.driverApplication ? json(u.driverApplication) : null,
         code_hash: u.code?.hash ?? null,
         code_expires: time(u.code?.expiresAt),
         code_attempts: u.code?.attempts ?? null,
@@ -160,6 +162,7 @@ const TABLES: Table[] = [
           match: json(o.match),
           initiator: o.initiator ?? null,
           status: o.status,
+          driver_accepted_at: o.driverAcceptedAt ?? null,
           delivery_code: o.delivery?.code ?? null,
           delivery_attempts: o.delivery?.attempts ?? null,
           delivered_at: o.delivery?.deliveredAt ?? null,
@@ -244,6 +247,20 @@ const TABLES: Table[] = [
     rows: (d) => d.preregistrations.map((p) => ({ email: p.email, role: p.role, city: p.city, consent_at: p.consentAt })),
   },
   {
+    name: 'account_deletions',
+    keys: ['id'],
+    rows: (d) =>
+      d.deletions.map((r) => ({
+        id: r.id,
+        user_id: r.userId,
+        status: r.status,
+        reason: r.reason ?? null,
+        created_at: r.createdAt,
+        closed_at: r.closedAt ?? null,
+        review: r.review ? json(r.review) : null,
+      })),
+  },
+  {
     name: 'audit_log',
     keys: ['id'],
     rows: (d) =>
@@ -288,6 +305,8 @@ async function load(sql: Queryable): Promise<Data> {
       ...(r.identity ? { identity: r.identity } : {}),
       ...(r.push_tokens.length ? { pushTokens: r.push_tokens } : {}),
       ...(r.vehicle ? { vehicle: r.vehicle } : {}),
+      ...(r.avatar_id ? { avatarId: r.avatar_id } : {}),
+      ...(r.driver_application ? { driverApplication: r.driver_application } : {}),
       ...(r.code_hash ? { code: { hash: r.code_hash, expiresAt: ms(r.code_expires), attempts: r.code_attempts } } : {}),
       ...(r.reset_hash
         ? { reset: { hash: r.reset_hash, expiresAt: ms(r.reset_expires), attempts: r.reset_attempts } }
@@ -334,6 +353,7 @@ async function load(sql: Queryable): Promise<Data> {
       ...(r.initiator ? { initiator: r.initiator } : {}),
       status: r.status,
       createdAt: iso(r.created_at),
+      ...(r.driver_accepted_at ? { driverAcceptedAt: iso(r.driver_accepted_at) } : {}),
       ...(r.picked_up_at ? { pickedUpAt: iso(r.picked_up_at) } : {}),
       ...(r.proofs ? { proofs: r.proofs } : {}),
       ...(r.escrow ? { escrow: r.escrow } : {}),
@@ -397,6 +417,15 @@ async function load(sql: Queryable): Promise<Data> {
       role: r.role,
       city: r.city,
       consentAt: iso(r.consent_at),
+    })),
+    deletions: (await all('SELECT * FROM account_deletions ORDER BY created_at, id')).map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      status: r.status,
+      ...(r.reason ? { reason: r.reason } : {}),
+      createdAt: iso(r.created_at),
+      ...(r.closed_at ? { closedAt: iso(r.closed_at) } : {}),
+      ...(r.review ? { review: r.review } : {}),
     })),
     audit: (await all('SELECT * FROM audit_log ORDER BY seq')).map((r) => ({
       id: r.id,

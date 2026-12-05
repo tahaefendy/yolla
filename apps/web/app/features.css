@@ -107,3 +107,33 @@
 .offer-report[open] { flex-basis: 100%; }
 @media (max-width: 560px) { .offer-who { display: none; } }
 .card.offer p { margin: 0; }
+
+/* Dar sayfalar (bildirimler, hesap): 720 px sütun; kenar boşluğu sayfa genişliğine göre */
+main.narrow { max-width: none; margin: 0; padding-left: max(20px, calc((100% - 720px) / 2)); padding-right: max(20px, calc((100% - 720px) / 2)); }
+
+/* Bildirimler: tek kart içinde ayrılmış satırlar */
+.inbox-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; margin-bottom: 20px; }
+.inbox-head h1 { margin: 0 0 4px; }
+.inbox-head p { margin: 0; }
+.inbox { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); box-shadow: var(--shadow-sm); overflow: hidden; }
+.inbox-item { display: flex; align-items: flex-start; gap: 14px; padding: 16px 18px; border-bottom: 1px solid var(--line); }
+.inbox-item:last-child { border-bottom: 0; }
+.inbox-item:hover { background: var(--soft); }
+.inbox-item.unread { background: var(--accent-soft); }
+.inbox-icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg); color: var(--muted); }
+.inbox-item.unread .inbox-icon { color: var(--accent); border-color: var(--accent-line); }
+.inbox-body { flex: 1; min-width: 0; }
+.inbox-title { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 600; font-size: 0.9375rem; }
+.inbox-item:not(.unread) .inbox-title { font-weight: 500; }
+.inbox-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.inbox-text { margin: 2px 0 0; color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
+.inbox-side { flex: none; display: grid; justify-items: end; gap: 2px; }
+.inbox-side time { color: var(--muted); font-size: 0.75rem; white-space: nowrap; }
+.inbox-side button.link { min-height: 28px; padding: 0; font-size: 0.75rem; color: var(--muted); }
+.inbox-side button.link:hover:not(:disabled) { color: var(--text); }
+.inbox-empty { display: grid; justify-items: center; gap: 8px; padding: 48px 24px; }
+.inbox-empty p { margin: 0; }
+@media (max-width: 560px) {
+  .inbox-item { flex-wrap: wrap; }
+  .inbox-side { width: 100%; grid-auto-flow: column; justify-content: space-between; padding-left: 50px; }
+}

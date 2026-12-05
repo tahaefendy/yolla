@@ -36,6 +36,8 @@ export default function OfferCard({ offer, token, realShipments, reload }: Props
   const [comment, setComment] = useState('');
   const driver = offer.side === 'driver';
   const initiator = offer.initiator ?? 'sender';
+  // Sürücü kabul etti, gönderici henüz ödemedi.
+  const waiting = offer.status === 'pending' && Boolean(offer.driverAcceptedAt);
   const live = offer.status === 'pending' || offer.status === 'accepted' || offer.status === 'delivered';
 
   const act = (path: string, body: unknown, done = '') =>
@@ -64,7 +66,7 @@ export default function OfferCard({ offer, token, realShipments, reload }: Props
 
   return (
     <Card>
-      <T muted>{offer.status === 'pending' && initiator === 'driver' ? 'Gönderici yanıtı bekleniyor' : STATUS[offer.status]}</T>
+      <T muted>{waiting ? 'Gönderici ödemesi bekleniyor' : offer.status === 'pending' && initiator === 'driver' ? 'Gönderici yanıtı bekleniyor' : STATUS[offer.status]}</T>
       <T title>
         {place(offer.shipment.pickup)} → {place(offer.shipment.dropoff)}
       </T>
@@ -107,10 +109,23 @@ export default function OfferCard({ offer, token, realShipments, reload }: Props
         )
       ) : null}
 
-      {offer.side !== initiator && offer.status === 'pending' && (
+      {offer.status === 'pending' && (waiting ? true : offer.side !== initiator) && (
         <>
-          <Button label="Kabul et" disabled={busy} onPress={() => act('decision', { accept: true })} />
-          <Button secondary label="Reddet" disabled={busy} onPress={() => act('decision', { accept: false })} />
+          {driver ? (
+            waiting ? null : (
+              <Button label="Kabul et" disabled={busy} onPress={() => act('decision', { accept: true })} />
+            )
+          ) : offer.shipment.fee ? (
+            <Confirm
+              label={`${waiting ? 'Öde ve onayla' : 'Öde ve kabul et'} (${formatTL(offer.shipment.fee.amount)})`}
+              effect={`${formatTL(offer.shipment.fee.amount)} bakiyenizden bloke edilecek.`}
+              disabled={busy}
+              onConfirm={() => act('decision', { accept: true })}
+            />
+          ) : (
+            <Button label="Kabul et" disabled={busy} onPress={() => act('decision', { accept: true })} />
+          )}
+          <Button secondary label={waiting ? (driver ? 'Kabulü geri çek' : 'Vazgeç') : 'Reddet'} disabled={busy} onPress={() => act('decision', { accept: false })} />
         </>
       )}
       {(['pickup', 'delivery'] as const).map((kind) =>

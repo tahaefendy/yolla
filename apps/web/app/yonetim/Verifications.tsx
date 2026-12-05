@@ -5,6 +5,8 @@ import { api, when, type User } from '../lib/api';
 import { Confirm, ErrorText, useAction } from '../lib/ui';
 
 export type Entry = User & {
+  /** Gönderici hesabının sonradan yaptığı sürücü başvurusu. */
+  kind?: 'driver';
   status: 'pending' | 'approved' | 'rejected';
   submittedAt: string;
   registry: 'match' | 'mismatch' | 'unavailable';
@@ -64,7 +66,7 @@ export default function Verifications({ token }: { token: string }) {
         {[...(list ?? [])]
           .sort((a, b) => ORDER[a.status] - ORDER[b.status])
           .map((e) => (
-            <Application key={`${e.id}-${e.submittedAt}`} entry={e} token={token} reload={load} />
+            <Application key={`${e.id}-${e.kind ?? ''}-${e.submittedAt}`} entry={e} token={token} reload={load} />
           ))}
       </ul>
     </section>
@@ -78,7 +80,7 @@ export function Application({ entry: e, token, reload }: { entry: Entry; token: 
 
   async function decide(approve: boolean) {
     try {
-      await api(`/admin/users/${e.id}/verification`, { approve, note, submittedAt: detail!.submittedAt }, token);
+      await api(`/admin/users/${e.id}/verification`, { approve, note, submittedAt: detail!.submittedAt, kind: e.kind }, token);
     } finally {
       await reload();
     }
@@ -90,7 +92,7 @@ export function Application({ entry: e, token, reload }: { entry: Entry; token: 
       <p className="status">{e.deleted ? 'Hesap silinmiş' : STATUS[e.status]}</p>
       <h3>{e.name}</h3>
       <p className="muted">
-        {e.email} · {e.roles.includes('driver') ? 'Sürücü' : 'Gönderici'} · {when(e.submittedAt)}
+        {e.email} · {e.kind === 'driver' ? 'Sürücü başvurusu (mevcut gönderici)' : e.roles.includes('driver') ? 'Sürücü' : 'Gönderici'} · {when(e.submittedAt)}
       </p>
       <p className="muted">
         {REGISTRY[e.registry]}
@@ -102,7 +104,7 @@ export function Application({ entry: e, token, reload }: { entry: Entry; token: 
         type="button"
         className="secondary"
         disabled={busy}
-        onClick={() => (detail ? setDetail(null) : run(async () => setDetail(await api<Detail>(`/admin/users/${e.id}/identity`, {}, token))))}
+        onClick={() => (detail ? setDetail(null) : run(async () => setDetail(await api<Detail>(`/admin/users/${e.id}/identity`, { kind: e.kind }, token))))}
       >
         {detail ? 'Belgeleri kapat' : 'Belgeleri incele'}
       </button>
@@ -148,7 +150,7 @@ export function Application({ entry: e, token, reload }: { entry: Entry; token: 
                 Ret gerekçesi (kullanıcı görür)
                 <input value={note} maxLength={500} onChange={(ev) => setNote(ev.target.value)} />
               </label>
-              <Confirm label="Reddet" effect="Kullanıcının açık teklifleri kapanır." onConfirm={() => decide(false)} />
+              <Confirm label="Reddet" effect={e.kind === 'driver' ? 'Yalnızca sürücü başvurusu kapanır; gönderici hesabı etkilenmez.' : 'Kullanıcının açık teklifleri kapanır.'} onConfirm={() => decide(false)} />
             </>
           )}
         </>

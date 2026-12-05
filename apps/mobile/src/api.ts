@@ -33,6 +33,8 @@ export interface Offer {
   side: 'driver' | 'sender';
   /** Teklifi gönderen taraf; eski sunucuda yok (gönderici). */
   initiator?: 'driver' | 'sender';
+  /** Sürücü kabul etti; gönderici ödeyip onaylayınca kesinleşir. */
+  driverAcceptedAt?: string;
   trip: TripSummary;
   shipment: Pick<Shipment, 'pickup' | 'dropoff' | 'weightKg' | 'volumeLiters' | 'description' | 'fee'> & { hasPhoto: boolean };
   counterpart: { id: string; name: string; trust: TrustSummary; email?: string; phone?: string };

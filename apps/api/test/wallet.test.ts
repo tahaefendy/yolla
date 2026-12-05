@@ -259,7 +259,7 @@ test('doğrulanmamış hesaba bakiye işlenmez; düzeltme bakiye üst sınırın
 test('bakiyesi, açık çekimi veya bekleyen ödemesi olan hesap silinemez', async (t) => {
   const f = await setup(t);
   const driverId = f.idOf('surucu@gmail.com');
-  const remove = (token: string) => f.call('POST', '/api/account/delete', { password: 'deneme-parolasi-123' }, token);
+  const remove = (token: string) => f.erase(token);
   const adjust = (amount: number) => f.call('POST', `/api/admin/users/${driverId}/balance`, { amount, note: 'deneme' }, f.admin);
 
   await f.call('POST', '/api/wallet/topups', { amount: 5_000 }, f.sender);
@@ -267,7 +267,7 @@ test('bakiyesi, açık çekimi veya bekleyen ödemesi olan hesap silinemez', asy
 
   await adjust(6_000);
   const w = (await f.call('POST', '/api/wallet/withdrawals', { amount: 6_000, iban: IBAN }, f.driver)).body;
-  assert.match((await remove(f.driver)).body.error, /çekim talebiniz/);
+  assert.match((await remove(f.driver)).body.error, /çekim talebi/);
   await f.call('POST', `/api/wallet/withdrawals/${w.id}/cancel`, {}, f.driver);
   assert.match((await remove(f.driver)).body.error, /bakiye var/);
   await adjust(-6_000);

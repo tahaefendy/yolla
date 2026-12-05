@@ -53,6 +53,8 @@ test('10 eşzamanlı aynı istek: kayıt, doğrulama, giriş, ilan, teklif, kara
   const offer = onlyOne(await ten(() => f.call('POST', `/api/shipments/${shipment.id}/offers`, { tripId: trip.id }, sender)));
   assert.equal(db().offers.length, 1);
   onlyOne(await ten(() => f.call('POST', `/api/offers/${offer.id}/decision`, { accept: true }, driver)));
+  assert.equal(db().ledger.filter((e) => e.kind === 'fee_hold').length, 0);
+  onlyOne(await ten(() => f.call('POST', `/api/offers/${offer.id}/decision`, { accept: true }, sender)));
   assert.equal(db().ledger.filter((e) => e.kind === 'fee_hold').length, 1);
 
   onlyOne(await ten(() => f.call('POST', '/api/wallet/topups', { amount: 5_000 }, sender)));

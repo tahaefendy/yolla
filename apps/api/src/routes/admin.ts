@@ -1,7 +1,7 @@
 import { emailKey } from '@yolla/core';
 import type { Context, Register } from '../context.ts';
-import { PHOTO_KINDS } from '../identity.ts';
-import type { Offer, Rating, Role, User } from '../store.ts';
+import { PHOTO_KINDS, removePhotos } from '../identity.ts';
+import type { Identity, Offer, Rating, Role, User } from '../store.ts';
 import { email, HttpError, newEmail, phoneNumber, str } from '../validate.ts';
 import { publicPayment, publicWithdrawal } from './wallet.ts';
 
@@ -30,19 +30,20 @@ export function adminRoutes(on: Register, ctx: Context) {
     escrow: wallet.escrow(u.id),
   });
 
-  const verificationEntry = (u: User) =>
-    u.identity && {
-      ...publicUser(u),
-      status: u.identity.status,
-      submittedAt: u.identity.submittedAt,
-      registry: u.identity.registry,
-      // Silinmiş ve reddedilmiş hesaplar da sayılır: yönetici geçmişi görsün.
-      sharedNationalId: db.users.some((x) => x.id !== u.id && x.identity?.fingerprint === u.identity!.fingerprint),
-      sharedSerialNo: Boolean(
-        u.identity.serialFingerprint &&
-          db.users.some((x) => x.id !== u.id && x.identity?.serialFingerprint === u.identity!.serialFingerprint),
-      ),
-    };
+  /** `driver`: gönderici hesabının sonradan yaptığı sürücü başvurusu. */
+  const entry = (u: User, identity: Identity, kind?: 'driver') => ({
+    ...publicUser(u),
+    ...(kind ? { kind } : {}),
+    status: identity.status,
+    submittedAt: identity.submittedAt,
+    registry: identity.registry,
+    // Silinmiş ve reddedilmiş hesaplar da sayılır: yönetici geçmişi görsün.
+    sharedNationalId: db.users.some((x) => x.id !== u.id && x.identity?.fingerprint === identity.fingerprint),
+    sharedSerialNo: Boolean(
+      identity.serialFingerprint && db.users.some((x) => x.id !== u.id && x.identity?.serialFingerprint === identity.serialFingerprint),
+    ),
+  });
+  const verificationEntry = (u: User) => u.identity && entry(u, u.identity);
 
   /** Teklif özeti: taraflar, güzergâh, durum. Teslim kodu ve bağlantı anahtarı yöneticiye de gösterilmez. */
   const offerView = (o: Offer) => {
@@ -103,12 +104,15 @@ export function adminRoutes(on: Register, ctx: Context) {
         admins: live.filter((u) => u.roles.includes('admin')).length,
         suspended: live.filter((u) => u.suspended).length,
         unverifiedEmail: live.filter((u) => !u.verified).length,
-        pendingIdentity: live.filter((u) => u.verified && u.identity?.status === 'pending').length,
+        pendingIdentity:
+          live.filter((u) => u.verified && u.identity?.status === 'pending').length +
+          live.filter((u) => u.driverApplication?.status === 'pending').length,
       },
       shipments: count(db.shipments, (s) => s.status),
       trips: count(db.trips, (t) => t.status),
       offers: count(db.offers, (o) => o.status),
       complaintsOpen: db.complaints.filter((c) => !c.resolution).length,
+      deletionsPending: db.deletions.filter((r) => r.status === 'pending').length,
       ratings: db.ratings.length,
       carrying: db.offers.filter(ctx.carried).length,
       sharingLocation: db.offers.filter((o) => o.tracking).length,
@@ -281,15 +285,17 @@ export function adminRoutes(on: Register, ctx: Context) {
 
   // ── Kimlik onayı ──────────────────────────────────────────────────────────
   on('GET', '/api/admin/verifications', 'admin', () =>
-    db.users.filter((u) => u.verified || u.deletedAt).flatMap((u) => verificationEntry(u) || []),
+    db.users
+      .filter((u) => u.verified || u.deletedAt)
+      .flatMap((u) => [...(u.identity ? [entry(u, u.identity)] : []), ...(u.driverApplication ? [entry(u, u.driverApplication, 'driver')] : [])]),
   );
 
   // POST: her görüntüleme işlem günlüğüne kalıcı olarak yazılsın.
-  on('POST', '/api/admin/users/:id/identity', 'admin', async ({ params, user }) => {
+  on('POST', '/api/admin/users/:id/identity', 'admin', async ({ params, body, user }) => {
     const target = userById(params[0]!);
-    const identity = target?.identity;
+    const identity = body.kind === 'driver' ? target?.driverApplication : target?.identity;
     if (!target || !identity) throw new HttpError(404, 'Kimlik başvurusu bulunamadı');
-    log(user!.id, 'admin.identity.view', target.id);
+    log(user!.id, 'admin.identity.view', target.id, body.kind === 'driver' ? 'sürücü başvurusu' : undefined);
     const photos: { kind: string; data: string }[] = [];
     for (const kind of PHOTO_KINDS) {
       const id = identity.photos[kind];
@@ -311,8 +317,60 @@ export function adminRoutes(on: Register, ctx: Context) {
     };
   });
 
+  /**
+   * Gönderici hesabının sürücü başvurusu. Onayda başvuru hesabın kimliği olur ve sürücü rolü
+   * eklenir; rette yalnızca başvuru kapanır, gönderici onayı ve teklifleri etkilenmez.
+   */
+  async function decideDriver(target: User, body: Record<string, unknown>, adminId: string) {
+    const application = target.driverApplication;
+    if (!application || target.deletedAt) throw new HttpError(404, 'Sürücü başvurusu bulunamadı');
+    if (typeof body.approve !== 'boolean') throw new HttpError(400, 'Geçersiz alan: approve');
+    if (application.status !== 'pending') throw new HttpError(409, 'Başvuru beklemede değil');
+    if (body.submittedAt !== application.submittedAt) throw new HttpError(409, 'Başvuru yenilenmiş, yeniden inceleyin');
+    if (target.id === adminId) throw new HttpError(403, 'Kendi başvurunuza karar veremezsiniz');
+    if (body.approve) {
+      if (target.roles.includes('admin')) throw new HttpError(409, 'Yönetici hesapları panelden düzenlenemez');
+      if (!target.verified || target.suspended) throw new HttpError(409, 'Askıdaki veya doğrulanmamış hesap onaylanamaz');
+      if (target.roles.includes('driver')) throw new HttpError(409, 'Hesap zaten sürücü');
+      if (target.identity?.status !== 'approved' || target.identity.fingerprint !== application.fingerprint) {
+        throw new HttpError(409, 'Hesabın onaylı kimliği bu başvuruyla eşleşmiyor');
+      }
+      if (!application.photos['licenseFront']) throw new HttpError(409, 'Sürücü belgeleri eksik');
+      if (!application.licenseExpiresAt || application.licenseExpiresAt <= new Date().toISOString().slice(0, 10)) {
+        throw new HttpError(409, 'Sürücü belgesinin süresi dolmuş');
+      }
+      if (application.registry === 'mismatch') throw new HttpError(409, 'Nüfus kaydıyla uyuşmayan başvuru onaylanamaz');
+      if (ctx.identityHolder(application, target.id)) throw new HttpError(409, 'Aynı T.C. kimlik no veya seri no başka bir hesapta bekliyor ya da onaylı');
+    }
+    const note = body.approve ? '' : str(body.note, 'note', 500);
+    // Kayıt değişiklikleri beklemeden yapılır; yalnızca dosya silme beklenir.
+    let discarded: Identity | undefined;
+    if (body.approve) {
+      const person = ctx.vault.openPerson(application.sealed);
+      if (!ctx.hasOffers(target.id)) discarded = target.identity;
+      target.identity = application;
+      target.name = `${person.firstName} ${person.lastName}`;
+      target.roles = [...target.roles, 'driver'];
+      delete target.driverApplication;
+    } else {
+      discarded = { ...application };
+      application.photos = {};
+    }
+    application.status = body.approve ? 'approved' : 'rejected';
+    application.review = { byId: adminId, at: new Date().toISOString(), note };
+    log(adminId, body.approve ? 'admin.driver.approve' : 'admin.driver.reject', target.id, note || undefined);
+    ctx.notify(
+      target.id,
+      body.approve ? 'Sürücü başvurunuz onaylandı' : 'Sürücü başvurunuz reddedildi',
+      body.approve ? 'Artık sürücü panelinden yolculuk ekleyebilirsiniz.' : `Gerekçe: ${note}. Gönderici hesabınız etkilenmedi.`,
+    );
+    await removePhotos(discarded, ctx.blobs);
+    return publicUser(target);
+  }
+
   on('POST', '/api/admin/users/:id/verification', 'admin', ({ params, body, user }) => {
     const target = userById(params[0]!);
+    if (target && body.kind === 'driver') return decideDriver(target, body, user!.id);
     const identity = target?.identity;
     if (!target || !identity || target.deletedAt) throw new HttpError(404, 'Kimlik başvurusu bulunamadı');
     if (typeof body.approve !== 'boolean') throw new HttpError(400, 'Geçersiz alan: approve');

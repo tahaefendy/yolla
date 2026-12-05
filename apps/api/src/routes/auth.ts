@@ -14,7 +14,6 @@ import {
 import { isExpoToken } from '../notify.ts';
 import { hashPassword, newToken, rateLimiter, sha256, sixDigits, verifyPassword } from '../security.ts';
 import type { User } from '../store.ts';
-import { settlePayment } from './wallet.ts';
 import { email, HttpError, newEmail, phoneNumber, str } from '../validate.ts';
 
 const SESSION_MS = 7 * 24 * 3_600_000;
@@ -230,12 +229,6 @@ export function authRoutes(on: Register, ctx: Context) {
     return { ok: true };
   });
 
-  const hasOffers = (id: string) =>
-    db.offers.some((o) => {
-      const { trip, shipment } = ctx.parties(o);
-      return trip.driverId === id || shipment.senderId === id;
-    });
-
   const dropPushToken = (token: string) => {
     for (const u of db.users) if (u.pushTokens) u.pushTokens = u.pushTokens.filter((t) => t !== token);
   };
@@ -282,8 +275,56 @@ export function authRoutes(on: Register, ctx: Context) {
       u.identity = identity;
       u.name = `${parsed.person.firstName} ${parsed.person.lastName}`;
       // Teklif geçmişi olan hesabın eski belgeleri olası inceleme için silinmez.
-      if (!hasOffers(u.id)) await removePhotos(previous, ctx.blobs);
+      if (!ctx.hasOffers(u.id)) await removePhotos(previous, ctx.blobs);
       log(u.id, 'identity.submit', u.id);
+      return publicUser(u);
+    },
+    { maxBody: IDENTITY_BODY },
+  );
+
+  /**
+   * Gönderici hesabının sürücü başvurusu. Onaylı kimlik yerinde kalır (gönderici işlemleri sürer);
+   * başvuru yönetici onayına düşer ve yalnızca aynı T.C. kimlik numarasıyla yapılabilir.
+   */
+  on(
+    'POST',
+    '/api/driver-application',
+    'sender',
+    async ({ body, user, ip }) => {
+      const u = user!;
+      const check = () => {
+        if (u.deletedAt || u.suspended) throw new HttpError(403, 'Hesap kapalı');
+        if (u.roles.includes('driver')) throw new HttpError(409, 'Hesabınız zaten sürücü hesabı');
+        if (u.identity?.status !== 'approved') throw new HttpError(409, 'Önce kimlik doğrulamanız onaylanmalı');
+        if (u.driverApplication?.status === 'pending') throw new HttpError(409, 'Sürücü başvurunuz zaten inceleniyor');
+      };
+      check();
+      const parsed = parseIdentity(body.identity, ['driver']);
+      limitIdentity(`ip:${ip}`, `user:${u.id}`);
+      const keys = identityKeys(ctx.vault, parsed.person);
+      const samePerson = () => {
+        if (keys.fingerprint !== u.identity!.fingerprint) {
+          throw new HttpError(409, 'T.C. kimlik numarası onaylı kimliğinizle aynı olmalı');
+        }
+      };
+      samePerson();
+      refuseTaken(keys, u.id);
+      const registry = await checkRegistry(parsed.person, keys);
+      const identity = await storeIdentity(parsed, registry, ctx);
+      try {
+        // Beklemeler sırasında durum değişmiş olabilir; denetim ile yazım arasında bekleme yok.
+        check();
+        samePerson();
+        refuseTaken(keys, u.id);
+      } catch (e) {
+        await removePhotos(identity, ctx.blobs);
+        throw e;
+      }
+      const previous = u.driverApplication;
+      u.driverApplication = identity;
+      log(u.id, 'driver.apply', u.id);
+      ctx.notifyAdmins('Yeni sürücü başvurusu', 'Kimlik onayı bölümünde inceleme bekliyor.', `driver:${u.id}`);
+      await removePhotos(previous, ctx.blobs);
       return publicUser(u);
     },
     { maxBody: IDENTITY_BODY },
@@ -307,77 +348,6 @@ export function authRoutes(on: Register, ctx: Context) {
   on('POST', '/api/blocks/:id/remove', 'user', ({ params, user }) => {
     db.blocks = db.blocks.filter((b) => !(b.byId === user!.id && b.blockedId === params[0]));
     log(user!.id, 'user.unblock', params[0]!);
-    return { ok: true };
-  });
-
-  /** Kişisel veriler silinir; karşı tarafın kayıtları bütün kalsın diye kimlik anonim durur. */
-  on('POST', '/api/account/delete', 'user', async ({ body, user }) => {
-    const u = user!;
-    const hash = u.passwordHash;
-    if (!(await verifyPassword(str(body.password, 'password', 128), hash))) {
-      throw new HttpError(403, 'Parola hatalı');
-    }
-    if (u.roles.includes('admin')) throw new HttpError(409, 'Yönetici hesabı silinemez');
-    const mine = (o: (typeof db.offers)[number]) => {
-      const { trip, shipment } = ctx.parties(o);
-      return trip.driverId === u.id || shipment.senderId === u.id;
-    };
-    for (const p of db.payments.filter((x) => x.userId === u.id && x.status === 'pending')) await settlePayment(ctx, p, u.id);
-    // Beklemeler sırasında hesap başka bir istekle silinmiş, askıya alınmış veya parola değişmiş olabilir.
-    if (u.deletedAt || u.suspended || u.passwordHash !== hash) throw new HttpError(409, 'Hesabın durumu bu arada değişti');
-    // Buradan silme tamamlanana kadar bekleme yok: araya yeni yükleme veya talep giremez.
-    const money = ctx.wallet.summary(u.id);
-    if (money.pendingTopups > 0) throw new HttpError(409, 'Sonucu bekleyen bir ödemeniz var; sonuçlanınca hesabınızı silebilirsiniz');
-    if (db.offers.some((o) => ctx.carried(o) && mine(o))) {
-      throw new HttpError(409, 'Süren bir taşımanız var; teslim edilince veya yönetici çözünce hesabınızı silebilirsiniz');
-    }
-    if (money.escrow > 0) throw new HttpError(409, 'Bloke edilmiş taşıma ücretiniz var; önce gönderiyi iptal edin');
-    if (money.held > 0) throw new HttpError(409, 'Açık çekim talebiniz var; ödenince veya iptal edince hesabınızı silebilirsiniz');
-    if (money.available > 0) {
-      throw new HttpError(409, 'Hesabınızda bakiye var. Silmeden önce bakiyenizi çekin; çekim yapamıyorsanız yöneticiye başvurun');
-    }
-    ctx.closeOffers(u.id, (t, s) => t.driverId === u.id || s.senderId === u.id);
-    for (const t of db.trips) {
-      if (t.driverId !== u.id) continue;
-      if (t.status === 'active') t.status = 'cancelled';
-      for (const p of [t.origin, t.destination, ...t.stops]) delete p.label;
-    }
-    const photos: string[] = [];
-    for (const s of db.shipments) {
-      if (s.senderId !== u.id) continue;
-      if (s.status === 'open' || s.status === 'matched') s.status = 'cancelled';
-      s.description = '(silindi)';
-      delete s.pickup.label;
-      delete s.dropoff.label;
-      if (s.photoId) photos.push(s.photoId);
-      delete s.photoId;
-    }
-    for (const o of db.offers) if (mine(o)) ctx.stopTracking(o);
-    // Puanlar kalır; silinen hesabın yazdığı ve hakkında yazılan yorum metinleri silinir.
-    for (const r of db.ratings) if (r.byId === u.id || r.forId === u.id) delete r.comment;
-    db.notifications = db.notifications.filter((n) => n.userId !== u.id);
-    db.alarms = db.alarms.filter((a) => a.userId !== u.id);
-    delete u.vehicle;
-    db.preregistrations = db.preregistrations.filter((p) => p.email !== u.email);
-    db.sessions = db.sessions.filter((s) => s.userId !== u.id);
-    db.blocks = db.blocks.filter((b) => b.byId !== u.id);
-    Object.assign(u, {
-      email: `silindi-${u.id}@silindi.invalid`,
-      name: 'Silinmiş kullanıcı',
-      phone: '',
-      passwordHash: '',
-      verified: false,
-      deletedAt: new Date().toISOString(),
-    });
-    delete u.pushTokens;
-    delete u.code;
-    delete u.reset;
-    // Teklif geçmişi olan hesabın şifreli kimlik kaydı, olası yasaklı madde incelemesi için saklanır.
-    const identity = hasOffers(u.id) ? undefined : u.identity;
-    if (identity) delete u.identity;
-    log(u.id, 'account.delete', u.id);
-    await Promise.all(photos.map((id) => ctx.blobs.remove(id)));
-    await removePhotos(identity, ctx.blobs);
     return { ok: true };
   });
 }

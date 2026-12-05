@@ -4,7 +4,7 @@ import { when } from '../lib/api';
 import { formatTL } from '../lib/money';
 import { ACTION, OFFER_STATUS, SHIPMENT_STATUS, TRIP_STATUS, UserLink, type SectionProps } from './common';
 
-export type Tab = 'overview' | 'users' | 'orders' | 'trips' | 'offers' | 'finance' | 'identity' | 'complaints' | 'ratings' | 'audit';
+export type Tab = 'overview' | 'users' | 'orders' | 'trips' | 'offers' | 'finance' | 'identity' | 'deletions' | 'complaints' | 'ratings' | 'audit';
 
 export default function Overview({ data, openUser, goto }: SectionProps & { goto: (tab: Tab) => void }) {
   const o = data.overview;
@@ -13,6 +13,7 @@ export default function Overview({ data, openUser, goto }: SectionProps & { goto
     { n: o.finance.withdrawalsPending, text: 'çekim talebi karar bekliyor', tab: 'finance' as const },
     { n: o.finance.withdrawalsApproved, text: 'onaylı çekim ödeme bekliyor', tab: 'finance' as const },
     { n: o.complaintsOpen, text: 'şikayet açık', tab: 'complaints' as const },
+    { n: o.deletionsPending, text: 'hesap silme talebi bekliyor', tab: 'deletions' as const },
     { n: o.finance.issues, text: 'defter tutarsızlığı var (inceleyin)', tab: 'finance' as const },
     { n: o.finance.paymentsPending, text: 'ödeme sonucu bekleniyor', tab: 'finance' as const },
   ].filter((x) => x.n > 0);

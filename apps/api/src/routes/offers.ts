@@ -5,6 +5,7 @@ import { imageType, PHOTO_BODY, readPhoto } from '../images.ts';
 import { sixDigits } from '../security.ts';
 import type { Offer, Rating, User } from '../store.ts';
 import { HttpError, num, str } from '../validate.ts';
+import { tl } from '../wallet.ts';
 
 /** Bir yolculuktan gönderilip yanıt bekleyen sürücü teklifi sınırı (göndericilere toplu bildirim gitmesin). */
 const MAX_PENDING_FROM_TRIP = 20;
@@ -18,6 +19,13 @@ export function offerRoutes(on: Register, ctx: Context) {
     ...(r.comment && (own || !r.hidden) ? { comment: r.comment } : {}),
     ...(own && r.hidden ? { hidden: true } : {}),
   });
+
+  /** Profil fotoğrafı yalnızca açık veya tamamlanmış teklifin karşı tarafına gösterilir (bkz. account.ts). */
+  const avatarVisible = (offer: Offer, viewerId: string, otherId: string) =>
+    Boolean(ctx.userById(otherId)?.avatarId) &&
+    (offer.status === 'pending' || offer.status === 'accepted' || offer.status === 'delivered') &&
+    !blocked(viewerId, otherId) &&
+    !inactive(otherId);
 
   const view = (offer: Offer, u: User) => {
     const { trip, shipment, side } = ownOffer(offer.id, u);
@@ -54,6 +62,7 @@ export function offerRoutes(on: Register, ctx: Context) {
         trust: ctx.trust(other.id, side === 'driver' ? 'sender' : 'driver'),
         ...(side === 'sender' && other.vehicle ? { vehicle: other.vehicle.type } : {}),
         ...(open ? { email: other.email, phone: other.phone } : {}),
+        ...(avatarVisible(offer, u.id, other.id) ? { avatar: ctx.avatarVersion(other) } : {}),
       },
       // Teslim kodunu yalnızca gönderici görür; alıcıya o iletir.
       ...(open && side === 'sender' && delivery ? { deliveryCode: delivery.code } : {}),
@@ -86,6 +95,13 @@ export function offerRoutes(on: Register, ctx: Context) {
     if (blocked(trip.driverId, s.senderId)) throw new HttpError(409, 'Engellenmiş kullanıcı');
     ctx.requireApproved(trip.driverId, 'driver');
     ctx.requireApproved(s.senderId, 'sender');
+    // Gönderici, ücretini karşılayamadığı teklifi gönderemez. Tutar burada ayrılmaz; ödeme anında yeniden denetlenir.
+    if (initiator === 'sender' && !ctx.escrow.covers(s)) {
+      throw new HttpError(
+        409,
+        `Bakiyeniz yetersiz: teklif göndermek için en az ${tl(s.fee!.amount)} gerekli, kullanılabilir bakiyeniz ${tl(ctx.wallet.balance(s.senderId))}. Bakiye yükleyin`,
+      );
+    }
     if (db.offers.some((o) => o.tripId === trip.id && o.shipmentId === s.id)) {
       throw new HttpError(409, 'Bu yolculuk ile gönderi arasında zaten bir teklif var');
     }
@@ -105,7 +121,7 @@ export function offerRoutes(on: Register, ctx: Context) {
     db.offers.push(offer);
     log(user.id, 'offer.create', offer.id, initiator === 'driver' ? 'sürücüden göndericiye' : 'göndericiden sürücüye');
     if (initiator === 'sender') notify(trip.driverId, 'Yeni teklif', 'Yolculuğunuz için yeni bir gönderi teklifi var.');
-    else notify(s.senderId, 'Yeni sürücü teklifi', 'Bir sürücü gönderinizi taşımayı teklif etti. Panelinizden kabul veya reddedin; kabul için bakiyeniz ücrete yetmelidir.');
+    else notify(s.senderId, 'Yeni sürücü teklifi', 'Bir sürücü gönderinizi taşımayı teklif etti. Panelinizden ödeyip kabul edin veya reddedin; kabul için bakiyeniz ücrete yetmelidir.');
     return view(offer, user);
   }
 
@@ -140,56 +156,88 @@ export function offerRoutes(on: Register, ctx: Context) {
       .map((o) => view(o, user!)),
   );
 
-  /** Kabul veya ret: yalnızca teklifi alan taraf. */
+  /** Aynı gönderi için ödeme bekleyen diğer kabuller düşer; sürücüleri haber alır. */
+  function dropOtherAcceptances(chosen: Offer, actorId: string) {
+    for (const o of db.offers) {
+      if (o === chosen || o.shipmentId !== chosen.shipmentId || o.status !== 'pending' || !o.driverAcceptedAt) continue;
+      o.status = 'cancelled';
+      log(actorId, 'offer.cancelled', o.id, 'gönderi başka sürücüyle kesinleşti');
+      notify(parties(o).trip.driverId, 'Teklif kapandı', 'Gönderici bu gönderi için başka bir sürücüyle ilerledi. Ayrıntılar panelinizde.');
+    }
+  }
+
+  /**
+   * Kabul veya ret.
+   * - Beklemedeki teklifte kararı teklifi alan taraf verir.
+   * - Gönderici teklifini sürücü kabul edince teklif kesinleşmez: gönderici `accept: true` ile ödeyip
+   *   onaylar veya `accept: false` ile vazgeçer; sürücü yalnızca kabulünü geri çekebilir.
+   * - Ücret her iki yönde yalnızca göndericinin kendi işlemiyle bloke edilir.
+   */
   on('POST', '/api/offers/:id/decision', 'user', async ({ params, body, user }) => {
     const { offer, trip, shipment, side } = ownOffer(params[0]!, user!);
     const initiator = offer.initiator ?? 'sender';
-    if (side === initiator) throw new HttpError(403, `Yalnızca ${initiator === 'sender' ? 'sürücü' : 'gönderici'} karar verebilir`);
+    const waiting = Boolean(offer.driverAcceptedAt);
+    if (side === initiator && !waiting) throw new HttpError(403, `Yalnızca ${initiator === 'sender' ? 'sürücü' : 'gönderici'} karar verebilir`);
     if (!user!.roles.includes(side)) throw new HttpError(403, 'Yetki yok');
     if (typeof body.accept !== 'boolean') throw new HttpError(400, 'Geçersiz alan: accept');
+    const ALREADY = 'Kabulünüz alındı; göndericinin ödemesi bekleniyor';
     if (!body.accept) {
       if (offer.status !== 'pending') throw new HttpError(409, 'Teklif artık beklemede değil');
-      offer.status = 'rejected';
-    } else {
-      if (blocked(trip.driverId, shipment.senderId)) throw new HttpError(409, 'Engellenmiş kullanıcı');
-      if (Date.parse(trip.departAt) <= Date.now()) throw new HttpError(409, 'Yolculuğun çıkış zamanı geçmiş');
-      ctx.requireApproved(trip.driverId, 'driver');
-      ctx.requireApproved(shipment.senderId, 'sender');
-      const stops = JSON.stringify(trip.stops);
-      const road = await ctx.tripRoad(trip);
-      const result = await evaluate(ctx.effectiveTrip(trip), shipment, ctx.routing, used(trip.id), road);
-      // Durum kontrolü await sonrasında: eşzamanlı iki kabul geçemez.
-      if (offer.status !== 'pending') throw new HttpError(409, 'Teklif artık beklemede değil');
-      if (shipment.status !== 'open') throw new HttpError(409, 'Gönderi artık açık değil');
-      if (JSON.stringify(trip.stops) !== stops) throw new HttpError(409, 'Güzergâh bu arada değişti; yeniden deneyin');
-      if (inactive(trip.driverId) || inactive(shipment.senderId)) throw new HttpError(409, 'Hesap kapalı');
-      ctx.requireApproved(trip.driverId, 'driver');
-      ctx.requireApproved(shipment.senderId, 'sender');
-      // Yol üzerinde diye eşleşen teklif, yol bilgisi geçici olarak yokken tahminle reddedilmesin.
-      if (!result.ok && offer.match.onRoute && ctx.roads.available && !road) {
-        throw new HttpError(503, 'Yol bilgisi şu an alınamıyor; biraz sonra yeniden deneyin');
-      }
-      if (!result.ok) throw new HttpError(409, `Uygun değil: ${result.reason}`);
-      if (blocked(trip.driverId, shipment.senderId)) throw new HttpError(409, 'Engellenmiş kullanıcı');
-      if (trip.status !== 'active') throw new HttpError(409, 'Yolculuk artık aktif değil');
-      const load = used(trip.id);
-      const capacity = ctx.effectiveTrip(trip);
-      if (load.kg + shipment.weightKg > capacity.capacityKg || load.liters + shipment.volumeLiters > capacity.capacityLiters) {
-        throw new HttpError(409, 'Kapasite doldu');
-      }
-      // Ücret bloke edilemezse kabul gerçekleşmez; buradan sonra bekleme yok.
-      ctx.escrow.hold(offer, shipment, user!.id);
-      offer.status = 'accepted';
-      offer.match = result.match;
-      shipment.status = 'matched';
-      if (config.realShipments) offer.delivery = { code: sixDigits(), attempts: 0 };
+      const gaveUp = waiting && side === 'sender';
+      offer.status = gaveUp ? 'cancelled' : 'rejected';
+      log(user!.id, `offer.${offer.status}`, offer.id, gaveUp ? 'gönderici ödemeden vazgeçti' : waiting ? 'sürücü kabulünü geri çekti' : undefined);
+      if (gaveUp) notify(trip.driverId, 'Gönderici vazgeçti', 'Kabul ettiğiniz teklif ödeme yapılmadan kapatıldı.');
+      else if (waiting) notify(shipment.senderId, 'Sürücü kabulünü geri çekti', 'Ücret alınmadı. Gönderiniz açık.');
+      else notify(initiator === 'driver' ? trip.driverId : shipment.senderId, 'Teklifiniz reddedildi', 'Ayrıntılar panelinizde.');
+      return view(offer, user!);
     }
-    log(user!.id, `offer.${offer.status}`, offer.id);
-    notify(
-      initiator === 'driver' ? trip.driverId : shipment.senderId,
-      offer.status === 'accepted' ? 'Teklifiniz kabul edildi' : 'Teklifiniz reddedildi',
-      'Ayrıntılar panelinizde.',
-    );
+    if (waiting && side === 'driver') throw new HttpError(409, ALREADY);
+    if (blocked(trip.driverId, shipment.senderId)) throw new HttpError(409, 'Engellenmiş kullanıcı');
+    if (Date.parse(trip.departAt) <= Date.now()) throw new HttpError(409, 'Yolculuğun çıkış zamanı geçmiş');
+    ctx.requireApproved(trip.driverId, 'driver');
+    ctx.requireApproved(shipment.senderId, 'sender');
+    const stops = JSON.stringify(trip.stops);
+    const road = await ctx.tripRoad(trip);
+    const result = await evaluate(ctx.effectiveTrip(trip), shipment, ctx.routing, used(trip.id), road);
+    // Durum kontrolü await sonrasında: eşzamanlı iki kabul geçemez.
+    if (offer.status !== 'pending') throw new HttpError(409, 'Teklif artık beklemede değil');
+    if (side === 'driver' && offer.driverAcceptedAt) throw new HttpError(409, ALREADY);
+    if (shipment.status !== 'open') throw new HttpError(409, 'Gönderi artık açık değil');
+    if (JSON.stringify(trip.stops) !== stops) throw new HttpError(409, 'Güzergâh bu arada değişti; yeniden deneyin');
+    if (inactive(trip.driverId) || inactive(shipment.senderId)) throw new HttpError(409, 'Hesap kapalı');
+    ctx.requireApproved(trip.driverId, 'driver');
+    ctx.requireApproved(shipment.senderId, 'sender');
+    // Yol üzerinde diye eşleşen teklif, yol bilgisi geçici olarak yokken tahminle reddedilmesin.
+    if (!result.ok && offer.match.onRoute && ctx.roads.available && !road) {
+      throw new HttpError(503, 'Yol bilgisi şu an alınamıyor; biraz sonra yeniden deneyin');
+    }
+    if (!result.ok) throw new HttpError(409, `Uygun değil: ${result.reason}`);
+    if (blocked(trip.driverId, shipment.senderId)) throw new HttpError(409, 'Engellenmiş kullanıcı');
+    if (trip.status !== 'active') throw new HttpError(409, 'Yolculuk artık aktif değil');
+    if (Date.parse(trip.departAt) <= Date.now()) throw new HttpError(409, 'Yolculuğun çıkış zamanı geçmiş');
+    const load = used(trip.id);
+    const capacity = ctx.effectiveTrip(trip);
+    if (load.kg + shipment.weightKg > capacity.capacityKg || load.liters + shipment.volumeLiters > capacity.capacityLiters) {
+      throw new HttpError(409, 'Kapasite doldu');
+    }
+    if (side === 'driver' && ctx.escrow.needed(shipment)) {
+      // Kesinleşmez: ücret göndericinin kendi onayıyla bloke edilir. Kapasite o anda yeniden denetlenir.
+      offer.driverAcceptedAt = new Date().toISOString();
+      offer.match = result.match;
+      log(user!.id, 'offer.driver_accept', offer.id, 'ödeme bekleniyor');
+      notify(shipment.senderId, 'Sürücü teklifinizi kabul etti', 'Eşleşmenin kesinleşmesi için panelinizden “Öde ve onayla” deyin. İsterseniz vazgeçebilirsiniz.');
+      return view(offer, user!);
+    }
+    // Ücret bloke edilemezse kabul gerçekleşmez; buradan sonra bekleme yok.
+    ctx.escrow.hold(offer, shipment, user!.id);
+    offer.status = 'accepted';
+    offer.match = result.match;
+    shipment.status = 'matched';
+    if (config.realShipments) offer.delivery = { code: sixDigits(), attempts: 0 };
+    log(user!.id, 'offer.accepted', offer.id);
+    if (waiting) notify(trip.driverId, 'Ödeme yapıldı: taşıma kesinleşti', 'Gönderici ödeyip onayladı. Ayrıntılar panelinizde.');
+    else notify(initiator === 'driver' ? trip.driverId : shipment.senderId, 'Teklifiniz kabul edildi', 'Ayrıntılar panelinizde.');
+    dropOtherAcceptances(offer, user!.id);
     return view(offer, user!);
   });
 

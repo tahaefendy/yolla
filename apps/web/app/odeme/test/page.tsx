@@ -7,7 +7,9 @@
  */
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import Footer from '../../Footer';
 import Header from '../../Header';
+import PageHero from '../../PageHero';
 import { api, readSession, type Session } from '../../lib/api';
 import { formatTL, safeRedirect } from '../../lib/money';
 import { ErrorText, useAction } from '../../lib/ui';
@@ -50,14 +52,15 @@ export default function TestPayment() {
   return (
     <>
       <Header />
-      <main id="icerik" className="pay">
+      <PageHero
+        narrow
+        eyebrow={['Test modu', 'gerçek para yok']}
+        title="Test ödeme ekranı"
+        description="Bu ekran iyzico ödeme sayfasının yerine geçen bir denemedir. Kart bilgisi istenmez, hiçbir ödeme kuruluşuna bağlanılmaz ve hesabınızdan para çekilmez."
+      />
+      <main id="icerik" className="narrow after-hero">
         <div className="card pay-card">
           <p className="test-badge">TEST MODU · GERÇEK PARA YOK</p>
-          <h1>Test ödeme ekranı</h1>
-          <p className="muted">
-            Bu ekran iyzico ödeme sayfasının yerine geçen bir denemedir. Kart bilgisi istenmez, hiçbir ödeme kuruluşuna
-            bağlanılmaz ve hesabınızdan para çekilmez.
-          </p>
           {!token && <ErrorText message="Ödeme bağlantısı geçersiz." />}
           {info && (
             <>
@@ -88,6 +91,7 @@ export default function TestPayment() {
           <ErrorText message={error} />
         </div>
       </main>
+      <Footer compact />
     </>
   );
 }

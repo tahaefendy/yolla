@@ -41,6 +41,13 @@ export interface User {
   pushTokens?: string[];
   /** Sürücünün araç tipi ve bagaj kapasitesi; yoksa kısıt uygulanmaz. */
   vehicle?: Vehicle;
+  /** Profil fotoğrafının dosya kimliği (meta verisi silinmiş JPEG/PNG). */
+  avatarId?: string;
+  /**
+   * Gönderici hesabının sonradan yaptığı sürücü başvurusu. Onaylanana kadar mevcut onaylı kimlik
+   * geçerli kalır; onayda `identity` yerine geçer ve sürücü rolü eklenir.
+   */
+  driverApplication?: Identity;
   reset?: { hash: string; expiresAt: number; attempts: number };
   code?: { hash: string; expiresAt: number; attempts: number };
 }
@@ -53,6 +60,11 @@ export interface Offer {
   /** Teklifi gönderen taraf; kabul veya ret karşı taraftadır. Boş (eski kayıt): gönderici. */
   initiator?: 'driver' | 'sender';
   status: 'pending' | 'accepted' | 'rejected' | 'refused_on_sight' | 'delivered' | 'cancelled';
+  /**
+   * Gönderici teklifini sürücünün kabul ettiği an. Teklif `pending` kalır; gönderici ödeyip
+   * onaylayınca (ücret bloke edilince) kesinleşir.
+   */
+  driverAcceptedAt?: string;
   delivery?: { code: string; attempts: number; deliveredAt?: string };
   /** Sürücünün paketi fotoğrafla teslim aldığı an. Doluysa iptali yalnızca yönetici yapar. */
   pickedUpAt?: string;
@@ -183,6 +195,19 @@ export interface Withdrawal {
   paid?: { byId: string; at: string; reference: string };
 }
 
+/** Hesap silme talebi. Silme yalnızca yönetici onayıyla yapılır. */
+export interface DeletionRequest {
+  id: string;
+  userId: string;
+  status: 'pending' | 'withdrawn' | 'approved' | 'rejected';
+  /** Kullanıcının isteğe bağlı gerekçesi; hesap silinince kaldırılır. */
+  reason?: string;
+  createdAt: string;
+  closedAt?: string;
+  /** Yöneticinin kararı. */
+  review?: { byId: string; at: string; note: string };
+}
+
 export interface Data {
   users: User[];
   sessions: { tokenHash: string; userId: string; expiresAt: number }[];
@@ -207,6 +232,7 @@ export interface Data {
   ratings: Rating[];
   notifications: Notification[];
   alarms: Alarm[];
+  deletions: DeletionRequest[];
 }
 
 const empty = (): Data => ({
@@ -216,6 +242,7 @@ const empty = (): Data => ({
   ratings: [],
   notifications: [],
   alarms: [],
+  deletions: [],
   users: [],
   sessions: [],
   trips: [],

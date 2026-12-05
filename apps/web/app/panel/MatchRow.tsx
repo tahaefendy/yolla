@@ -25,12 +25,14 @@ interface Props {
   action: string;
   done: boolean;
   busy: boolean;
+  /** İşlem yapılamıyor (sebebi listenin üstünde yazar). */
+  blocked?: boolean;
   onAction: () => void;
   children?: ReactNode;
 }
 
 /** Eşleşme listesinin sade satırı: kim, ne zaman, ne kadar uygun; tek düğme. */
-export default function MatchRow({ name, trust, meta, best, side, action, done, busy, onAction, children }: Props) {
+export default function MatchRow({ name, trust, meta, best, side, action, done, busy, blocked, onAction, children }: Props) {
   const verified = trust.badges.includes('Kimliği onaylı');
   return (
     <li className={best ? 'm-row best' : 'm-row'}>
@@ -56,7 +58,7 @@ export default function MatchRow({ name, trust, meta, best, side, action, done, 
       </div>
       <div className="m-side">
         {side}
-        <button type="button" className={done ? 'secondary' : undefined} disabled={busy || done} onClick={onAction}>
+        <button type="button" className={done ? 'secondary' : undefined} disabled={busy || done || blocked} onClick={onAction}>
           {done ? 'Teklif gönderildi' : action}
         </button>
       </div>

@@ -99,12 +99,12 @@ test('teklif geçmişi olan hesabın kimlik kaydı silmede korunur, olmayanınki
   const unused = find('bos@gmail.com');
   const used = find('gonderici@gmail.com');
   const files = Object.values(unused.identity!.photos);
-  assert.equal((await f.call('POST', '/api/account/delete', { password }, spare)).status, 200);
+  assert.equal((await f.erase(spare, password)).status, 200);
   assert.equal(unused.identity, undefined);
   for (const id of files) assert.equal(await f.blobs.get(id), null);
   await f.call('POST', `/api/shipments/${f.shipmentId}/cancel`, {}, f.sender);
   drain(f.store, 'gonderici@gmail.com');
-  assert.equal((await f.call('POST', '/api/account/delete', { password }, f.sender)).status, 200);
+  assert.equal((await f.erase(f.sender, password)).status, 200);
   assert.ok(used.identity);
 });
 

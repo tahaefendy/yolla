@@ -4,9 +4,12 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, readSession, writeSession, type Session } from '../lib/api';
+import Footer from '../Footer';
 import Header from '../Header';
+import PageHero from '../PageHero';
 import { ErrorText } from '../lib/ui';
 import type { AdminData, SectionProps } from './common';
+import Deletions from './Deletions';
 import Finance from './Finance';
 import { Offers, Shipments, Trips } from './Orders';
 import Overview, { type Tab } from './Overview';
@@ -18,13 +21,14 @@ import Verifications from './Verifications';
 /** Menü grupları: dokuz bölüm tek sıra yerine konuya göre ayrılır. */
 const GROUPS: { title: string; tabs: Tab[] }[] = [
   { title: 'Genel', tabs: ['overview'] },
-  { title: 'Kişiler', tabs: ['users', 'identity', 'complaints', 'ratings'] },
+  { title: 'Kişiler', tabs: ['users', 'identity', 'deletions', 'complaints', 'ratings'] },
   { title: 'İlanlar', tabs: ['orders', 'trips', 'offers'] },
   { title: 'Para ve kayıt', tabs: ['finance', 'audit'] },
 ];
 
 const ICONS: Record<Tab, string> = {
   overview: 'M4 13h6V4H4v9Zm0 7h6v-5H4v5Zm10 0h6v-9h-6v9Zm0-16v5h6V4h-6Z',
+  deletions: 'M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5m4-5v5',
   users: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 9a7 7 0 0 1 14 0M17 3.5a4 4 0 0 1 0 7M22 20a7 7 0 0 0-4-6.3',
   orders: 'm3 7 9-4 9 4v10l-9 4-9-4V7Zm0 0 9 4 9-4m-9 4v10',
   trips: 'M5 17a2 2 0 1 0 4 0 2 2 0 0 0-4 0Zm10 0a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM3 17V7h11v10M14 10h4l3 4v3h-2M9 17h6',
@@ -44,6 +48,7 @@ const TABS: Record<Tab, string> = {
   offers: 'Teklifler',
   finance: 'Bakiye',
   identity: 'Kimlik onayı',
+  deletions: 'Silme talepleri',
   complaints: 'Şikayetler',
   ratings: 'Puan ve yorum',
   audit: 'İşlem günlüğü',
@@ -80,7 +85,7 @@ export default function Admin() {
     if (!session) return;
     const get = <T,>(path: string) => api<T>(`/admin/${path}`, undefined, session.token);
     try {
-      const [overview, users, listings, offers, complaints, ratings, audit, ledger, payments, withdrawals, finance] = await Promise.all([
+      const [overview, users, listings, offers, complaints, ratings, audit, ledger, payments, withdrawals, finance, deletions] = await Promise.all([
         get<AdminData['overview']>('overview'),
         get<AdminData['users']>('users'),
         get<AdminData['listings']>('listings'),
@@ -92,8 +97,9 @@ export default function Admin() {
         get<AdminData['payments']>('payments'),
         get<AdminData['withdrawals']>('withdrawals'),
         get<AdminData['finance']>('finance'),
+        get<AdminData['deletions']>('deletions'),
       ]);
-      setData({ overview, users, listings, offers, complaints, ratings, audit, ledger, payments, withdrawals, finance });
+      setData({ overview, users, listings, offers, complaints, ratings, audit, ledger, payments, withdrawals, finance, deletions });
       setError('');
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
@@ -112,9 +118,8 @@ export default function Admin() {
     return (
       <>
         <Header />
-        <main id="icerik">
-          <h1>Yönetici paneli</h1>
-          <p>Bu sayfa yalnızca yönetici hesabıyla açılır.</p>
+        <PageHero eyebrow={['Yönetim', 'yalnızca yöneticiler']} title="Yönetici paneli" description="Bu sayfa yalnızca yönetici hesabıyla açılır." />
+        <main id="icerik" className="after-hero">
           <p className="muted">
             Yönetici hesabı, sunucudaki ADMIN_EMAIL ayarında yazan e-posta ile kayıt olup doğrulama kodunu girince oluşur.
           </p>
@@ -124,6 +129,7 @@ export default function Admin() {
             </Link>
           </p>
         </main>
+        <Footer compact />
       </>
     );
   }
@@ -141,6 +147,7 @@ export default function Admin() {
         identity: data.overview.users.pendingIdentity,
         finance: data.overview.finance.withdrawalsPending + data.overview.finance.withdrawalsApproved,
         complaints: data.overview.complaintsOpen,
+        deletions: data.overview.deletionsPending,
       }
     : {};
 
@@ -151,7 +158,21 @@ export default function Admin() {
           Yenile
         </button>
       </Header>
-      <main id="icerik" className="admin-page">
+      <PageHero
+        eyebrow={['Yönetim', 'yalnızca yöneticiler']}
+        title="Yönetim paneli"
+        description="Kimlik onayları, ilanlar, teklifler, bakiye ve şikayetler tek yerde."
+        aside={
+          data && (
+            <div className="hero-figure">
+              <span>Bekleyen iş</span>
+              <strong>{Object.values(waiting).reduce((a, b) => a + (b ?? 0), 0)}</strong>
+              <small>kimlik, çekim, şikayet ve silme talebi</small>
+            </div>
+          )
+        }
+      />
+      <main id="icerik" className="admin-page after-hero">
         <div className="admin-layout">
           <nav className="admin-nav" aria-label="Bölüm">
             <p className="admin-title">Yönetim</p>
@@ -172,7 +193,6 @@ export default function Admin() {
           </nav>
 
           <div className="admin-content">
-            <h1 className="hidden-label">Yönetim</h1>
             <ErrorText message={error} />
             {!props ? (
               !error && <div className="skeleton" role="status" aria-label="Yükleniyor" />
@@ -192,6 +212,8 @@ export default function Admin() {
               <Finance {...props} />
             ) : view.tab === 'identity' ? (
               <Verifications token={session.token} />
+            ) : view.tab === 'deletions' ? (
+              <Deletions {...props} />
             ) : view.tab === 'complaints' ? (
               <Complaints {...props} />
             ) : view.tab === 'ratings' ? (
@@ -202,6 +224,7 @@ export default function Admin() {
           </div>
         </div>
       </main>
+      <Footer compact />
     </>
   );
 }

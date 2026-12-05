@@ -1,6 +1,7 @@
 /**
- * Taşıma ücreti blokesi. Teklif (hangi taraf göndermiş olursa olsun) kabul edilince
- * göndericinin bakiyesinden ayrılır; teslim onayında sürücüye geçer; teklif başka şekilde kapanırsa tamamı
+ * Taşıma ücreti blokesi. Teklif kesinleşirken (sürücü teklifini gönderici kabul ettiğinde ya da
+ * sürücünün kabul ettiği gönderici teklifini gönderici ödeyip onayladığında) göndericinin
+ * bakiyesinden ayrılır; teslim onayında sürücüye geçer; teklif başka şekilde kapanırsa tamamı
  * göndericiye döner (kesinti yok). Para hareketi yalnızca defter satırıdır; ödeme
  * sağlayıcısı sahte olduğu sürece gerçek para yoktur.
  *
@@ -27,23 +28,18 @@ export function createEscrow({ db, wallet, required, log, inApp }: Deps) {
     driverId: db.trips.find((t) => t.id === offer.tripId)!.driverId,
   });
 
-  /** Kabulden hemen önce çağrılır; yetersiz bakiyede hiçbir şey değişmeden hata verir. */
+  /** Bu gönderi kesinleşirken bakiyeden ücret ayrılacak mı. Ücreti olmayan (eski) gönderide bloke yoktur. */
+  const needed = (shipment: Shipment) => required && Boolean(shipment.fee);
+
+  const covers = (shipment: Shipment) => !needed(shipment) || wallet.balance(shipment.senderId) >= shipment.fee!.amount;
+
+  /** Kesinleşmeden hemen önce göndericinin işlemiyle çağrılır; yetersiz bakiyede hiçbir şey değişmeden hata verir. */
   function hold(offer: Offer, shipment: Shipment, actorId: string) {
-    // Ücreti olmayan (eski) gönderide bloke yoktur.
-    if (!required || !shipment.fee) return;
-    const { amount } = shipment.fee;
-    if (wallet.balance(shipment.senderId) < amount) {
-      const own = actorId === shipment.senderId;
-      inApp(
-        shipment.senderId,
-        'Bakiyeniz yetersiz: teklif kabul edilemedi',
-        `${own ? 'Sürücünün teklifini kabul etmek istediniz' : 'Sürücü teklifinizi kabul etmek istedi'} ancak bakiyeniz ${tl(amount)} taşıma ücretine yetmiyor. Bakiye yükleyin.`,
-        offer.id,
-      );
-      throw new HttpError(
-        409,
-        own ? 'Bakiyeniz taşıma ücretine yetmiyor; bakiye yükleyip yeniden kabul edin' : 'Göndericinin bakiyesi taşıma ücretine yetmiyor; kendisine bildirildi',
-      );
+    if (!needed(shipment)) return;
+    const { amount } = shipment.fee!;
+    if (!covers(shipment)) {
+      inApp(shipment.senderId, 'Bakiyeniz yetersiz: ödeme yapılamadı', `Bakiyeniz ${tl(amount)} taşıma ücretine yetmiyor. Bakiye yükleyip yeniden onaylayın.`, offer.id);
+      throw new HttpError(409, `Bakiyeniz ${tl(amount)} taşıma ücretine yetmiyor; bakiye yükleyip yeniden deneyin`);
     }
     wallet.post({ userId: shipment.senderId, amount: -amount, kind: 'fee_hold', ref: offer.id, note: 'Taşıma ücreti (bloke)' });
     offer.escrow = { amount, status: 'held', heldAt: new Date().toISOString() };
@@ -78,5 +74,5 @@ export function createEscrow({ db, wallet, required, log, inApp }: Deps) {
     }
   }
 
-  return { required, hold, close };
+  return { required, needed, covers, hold, close };
 }

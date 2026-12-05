@@ -7,7 +7,9 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError, when, type Position } from '../lib/api';
 import { PathMap } from '../lib/pathmap';
+import Footer from '../Footer';
 import { Logo } from '../Header';
+import PageHero from '../PageHero';
 
 const REFRESH_MS = 20_000;
 
@@ -17,6 +19,8 @@ interface Tracking {
   position?: Position;
   expiresAt: string;
 }
+
+const STEP = { waiting: 'Teslim alınacak', carrying: 'Yolda', delivered: 'Teslim edildi' };
 
 const STAGE = {
   waiting: 'Sürücü paketi henüz teslim almadı',
@@ -68,8 +72,13 @@ export default function Track() {
       <header className="topbar">
         <Logo />
       </header>
-      <main id="icerik" className="narrow">
-        <h1>Gönderi takibi</h1>
+      <PageHero
+        narrow
+        eyebrow={['Takip', 'canlı']}
+        title="Gönderi takibi"
+        description="Paketinizin nerede olduğunu buradan izleyin. Sayfa kendiliğinden yenilenir."
+      />
+      <main id="icerik" className="narrow after-hero">
         {error && (
           <p className="notice" role="alert">
             {error}
@@ -78,22 +87,38 @@ export default function Track() {
         {!data ? (
           !error && <div className="skeleton" role="status" aria-label="Yükleniyor" />
         ) : (
-          <div className="card" aria-live="polite">
-            <p className="status">{STAGE[data.stage]}</p>
+          <div className="card track-card" aria-live="polite">
+            <ol className="track-steps" aria-label="Teslimat aşaması">
+              {(['waiting', 'carrying', 'delivered'] as const).map((k, i) => {
+                const at = ['waiting', 'carrying', 'delivered'].indexOf(data.stage);
+                return (
+                  <li key={k} className={i < at ? 'done' : i === at ? 'on' : ''} aria-current={i === at ? 'step' : undefined}>
+                    <span className="dot" aria-hidden="true">
+                      {i < at || data.stage === 'delivered' ? '✓' : i + 1}
+                    </span>
+                    <span>{STEP[k]}</span>
+                  </li>
+                );
+              })}
+            </ol>
+            <h2>{STAGE[data.stage]}</h2>
             {data.stage === 'carrying' &&
               (data.position ? (
                 <>
-                  <p>Sürücünün yaklaşık konumu · {when(data.position.at)}</p>
+                  <p className="muted">Sürücünün yaklaşık konumu · {when(data.position.at)}</p>
                   <PathMap live={data.position} />
                 </>
               ) : (
-                <p>{data.sharing ? 'Güncel konum bekleniyor.' : 'Sürücü şu an konum paylaşmıyor.'}</p>
+                <p className="muted">{data.sharing ? 'Güncel konum bekleniyor.' : 'Sürücü şu an konum paylaşmıyor.'}</p>
               ))}
-            <p className="muted">Sayfa kendiliğinden yenilenir. Bağlantı en geç {when(data.expiresAt)} tarihinde kapanır.</p>
-            <p className="muted">Teslim kodunu yalnızca paketi elden aldığınızda sürücüye söyleyin.</p>
+            <ul className="track-notes">
+              <li>Teslim kodunu yalnızca paketi elden aldığınızda sürücüye söyleyin.</li>
+              <li>Bu bağlantı en geç {when(data.expiresAt)} tarihinde kapanır.</li>
+            </ul>
           </div>
         )}
       </main>
+      <Footer compact />
     </>
   );
 }

@@ -156,7 +156,7 @@ function Root() {
                 </>
               ) : null}
               {tab === 'account' ? (
-                <AccountScreen session={session} onLogout={logout} onDeleted={signOut} />
+                <AccountScreen session={session} onLogout={logout} />
               ) : !shared || !data ? (
                 !error && <T muted>Yükleniyor…</T>
               ) : tab === 'sender' ? (

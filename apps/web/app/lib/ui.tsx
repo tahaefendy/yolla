@@ -22,6 +22,10 @@ export function useAction() {
   return { busy, error, run };
 }
 
+/** Olumsuz biten durumların rozeti kırmızı görünür. */
+export const statusClass = (status: string) =>
+  ['cancelled', 'rejected', 'refused_on_sight', 'failed'].includes(status) ? 'status bad' : 'status';
+
 export function ErrorText({ message }: { message: string }) {
   return message ? (
     <p className="error" role="alert">

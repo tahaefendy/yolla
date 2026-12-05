@@ -2,7 +2,9 @@
 
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import Footer from '../../Footer';
 import Header from '../../Header';
+import PageHero from '../../PageHero';
 import { api, ApiError, readSession, when, writeSession, type Session } from '../../lib/api';
 import {
   ENTRY_KIND,
@@ -18,7 +20,7 @@ import {
   type WalletSummary,
   type Withdrawal,
 } from '../../lib/money';
-import { Confirm, ErrorText, Field, formValues, useAction } from '../../lib/ui';
+import { Confirm, ErrorText, Field, formValues, useAction, statusClass } from '../../lib/ui';
 
 interface WalletView extends WalletSummary {
   entries: LedgerEntry[];
@@ -87,8 +89,21 @@ export default function WalletPage() {
           Yenile
         </button>
       </Header>
-      <main id="icerik">
-        <h1>Bakiyem</h1>
+      <PageHero
+        eyebrow={['Cüzdan', testMode ? 'test modu · gerçek para yok' : undefined]}
+        title="Bakiyem"
+        description="Bakiye yükleyin, taşıma ücretlerini güvenle ödeyin, kazancınızı IBAN'ınıza çekin."
+        aside={
+          wallet && (
+            <div className="hero-figure">
+              <span>Kullanılabilir bakiye</span>
+              <strong>{formatTL(wallet.available)}</strong>
+              {wallet.held + wallet.escrow > 0 && <small>{formatTL(wallet.held + wallet.escrow)} bloke</small>}
+            </div>
+          )
+        }
+      />
+      <main id="icerik" className="after-hero">
         {testMode && (
           <p className="notice test-mode" role="note">
             <strong>TEST MODU · gerçek para yok.</strong> Ödeme adımı sahte bir onay ekranıdır; kart bilgisi istenmez ve
@@ -107,10 +122,6 @@ export default function WalletPage() {
         ) : (
           <>
             <dl className="stats">
-              <div>
-                <dt>Kullanılabilir bakiye</dt>
-                <dd>{formatTL(wallet.available)}</dd>
-              </div>
               <div>
                 <dt>Çekim için bloke</dt>
                 <dd>{formatTL(wallet.held)}</dd>
@@ -140,7 +151,7 @@ export default function WalletPage() {
                     <ul className="list">
                       {wallet.withdrawals.map((w) => (
                         <li key={w.id} className="card">
-                          <p className="status">{WITHDRAWAL_STATUS[w.status]}</p>
+                          <p className={statusClass(w.status)}>{WITHDRAWAL_STATUS[w.status]}</p>
                           <h3>{formatTL(w.amount)}</h3>
                           <p className="muted">
                             {when(w.createdAt)} · {w.iban}
@@ -223,6 +234,7 @@ export default function WalletPage() {
           </>
         )}
       </main>
+      <Footer compact />
     </>
   );
 }
@@ -307,7 +319,7 @@ function PaymentRow({ payment: p, token, reload }: { payment: Payment; token: st
       <span className="grow">
         {formatTL(p.amount)} <span className="muted">· {when(p.createdAt)}</span>
       </span>
-      <span className="status">{PAYMENT_STATUS[p.status]}</span>
+      <span className={statusClass(p.status)}>{PAYMENT_STATUS[p.status]}</span>
       {p.status === 'pending' && (
         <button
           className="secondary"

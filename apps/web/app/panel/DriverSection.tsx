@@ -5,7 +5,7 @@ import { api, place, when, type DriverMatch, type Offer, type Trip, type User } 
 import { feeText, RiskWarning, TrustBadges } from '../lib/listing';
 import { PathMap } from '../lib/pathmap';
 import { LocationField, locationFrom } from '../lib/location';
-import { Confirm, ErrorText, Field, formValues, isoFromLocal, useAction } from '../lib/ui';
+import { Confirm, ErrorText, Field, formValues, isoFromLocal, useAction, statusClass } from '../lib/ui';
 import { Choice } from '../lib/choice';
 import { DatePicker, TimeSelect } from '../lib/datepicker';
 import { SPACES, clearDraft, localDate, startedDraft } from '../lib/draft';
@@ -24,10 +24,12 @@ interface Props {
   trips: Trip[];
   offers: Offer[];
   realShipments: boolean;
+  /** Kesinleşme göndericinin ödemesine bağlı mı. */
+  escrow: boolean;
   reload: () => Promise<void>;
 }
 
-export default function DriverSection({ me, token, trips, offers, realShipments, reload, locked }: Props & { me: User; locked: boolean }) {
+export default function DriverSection({ me, token, trips, offers, realShipments, escrow, reload, locked }: Props & { me: User; locked: boolean }) {
   const { busy, error, run } = useAction();
   const mine = offers.filter((o) => o.side === 'driver');
   const [draft, setDraft] = useState(() => startedDraft('driver'));
@@ -206,7 +208,7 @@ export default function DriverSection({ me, token, trips, offers, realShipments,
         {mine.length === 0 && <p className="empty">Henüz teklif yok. Yolculuk ekleyip uyan gönderilere teklif gönderebilirsiniz.</p>}
         <ul className="list">
           {mine.map((o) => (
-            <OfferCard key={o.id} offer={o} token={token} realShipments={realShipments} reload={reload} />
+            <OfferCard key={o.id} offer={o} token={token} realShipments={realShipments} escrow={escrow} reload={reload} />
           ))}
         </ul>
       </section>
@@ -261,7 +263,7 @@ function TripCard({ trip: t, token, offers, locked, reload }: { trip: Trip; toke
           }}
         />
       ) : (
-        <p className="status">{t.status === 'cancelled' ? 'İptal edildi' : 'Tamamlandı'}</p>
+        <p className={statusClass(t.status)}>{t.status === 'cancelled' ? 'İptal edildi' : 'Tamamlandı'}</p>
       )}
     </li>
   );

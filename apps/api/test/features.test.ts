@@ -106,7 +106,7 @@ test('parola sıfırlama eski oturumu kapatır; kayıtsız adres sızdırılmaz'
 
 test('hesap silme kişisel veriyi kaldırır ve teklifi kapatır', async (t) => {
   const f = await offerFlow(t, false);
-  const remove = (password: string) => f.call('POST', '/api/account/delete', { password }, f.sender);
+  const remove = (password: string) => f.erase(f.sender, password);
   assert.equal((await remove('yanlis')).status, 403);
   // Bloke ücret ve bakiye varken silinemez.
   assert.match((await remove('deneme-parolasi-123')).body.error, /Bloke/);

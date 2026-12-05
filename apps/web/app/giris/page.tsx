@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, writeSession, type Session } from '../lib/api';
 import Header from '../Header';
+import Globe from '../home/Globe';
 import { useConsents } from '../lib/consent';
 import IdentityFields, { useIdentity, type Part, identityConsents } from '../identity/IdentityFields';
 import { dateText, readDraft, type Draft } from '../lib/draft';
@@ -173,6 +174,7 @@ export default function SignIn() {
       <Header />
       <main id="icerik" className="auth">
       {dialog}
+      <div className="auth-split">
       <div className="auth-box">
       {draft ? (
         <p className="auth-draft">
@@ -341,6 +343,20 @@ export default function SignIn() {
           <ErrorText message={error} />
         </form>
       )}
+      </div>
+      <aside className="auth-visual" aria-label="Yolla hakkında">
+        <div className="auth-globe" aria-hidden="true">
+          <Globe />
+        </div>
+        <div className="auth-visual-copy">
+          <p className="auth-quote">Paketin, zaten o şehre giden biriyle yola çıksın.</p>
+          <ul>
+            <li>Her üyenin kimliği yönetici tarafından onaylanır.</li>
+            <li>Paket, alıcının verdiği teslim koduyla teslim edilir.</li>
+            <li>Ücret mesafe ve boyuta göre baştan bellidir.</li>
+          </ul>
+        </div>
+      </aside>
       </div>
       </main>
     </>

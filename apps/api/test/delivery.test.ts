@@ -59,17 +59,18 @@ test('ücret sunucuda hesaplanır; kabulde bloke edilir, gönderici iptalinde ta
 test('yetersiz bakiyede kabul olmaz, göndericiye bir kez bildirilir; eşzamanlı iki kabul bakiyeyi aşamaz', async (t) => {
   const f = await setup(t, false);
   await f.op('refuse', {}, f.driver);
-  drain(f.store, 'gonderici@gmail.com');
   const make = async () => {
     const s = await f.call('POST', '/api/shipments', f.shipmentInput, f.sender);
     return (await f.call('POST', `/api/shipments/${s.body.id}/offers`, { tripId: f.tripId }, f.sender)).body.id as string;
   };
   const [a, b] = [await make(), await make()];
-  const accept = (id: string) => f.call('POST', `/api/offers/${id}/decision`, { accept: true }, f.driver);
+  for (const id of [a, b]) assert.equal((await f.call('POST', `/api/offers/${id}/decision`, { accept: true }, f.driver)).status, 200);
+  drain(f.store, 'gonderici@gmail.com');
+  const accept = (id: string) => f.call('POST', `/api/offers/${id}/decision`, { accept: true }, f.sender);
   const sentBefore = f.sent.length;
   const poor = await accept(a);
   assert.equal(poor.status, 409);
-  assert.match(poor.body.error, /bakiyesi/);
+  assert.match(poor.body.error, /Bakiyeniz/);
   await accept(a);
   const warnings = (await f.notes(f.sender)).items.filter((n: any) => n.title.startsWith('Bakiyeniz yetersiz'));
   assert.equal(warnings.length, 1);
@@ -179,7 +180,7 @@ test('teslim alındıktan sonra iptal yalnızca yöneticide; askıda bloke kalı
   assert.equal((await f.call('POST', `/api/trips/${f.tripId}/cancel`, {}, f.driver)).status, 409);
   assert.equal((await f.call('POST', `/api/trips/${f.tripId}/stops`, { stops: [] }, f.driver)).status, 409);
   for (const token of [f.sender, f.driver]) {
-    assert.match((await f.call('POST', '/api/account/delete', { password }, token)).body.error, /Süren bir taşımanız/);
+    assert.match((await f.erase(token)).body.error, /Süren bir taşıma/);
   }
   const admin = (path: string, body: object) => f.call('POST', `/api/admin/${path}`, { ...NOTE, ...body }, f.admin);
   assert.equal((await admin(`shipments/${f.shipmentId}/status`, { status: 'open' })).status, 409);

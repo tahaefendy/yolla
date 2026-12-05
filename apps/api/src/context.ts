@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { computeTrust, TRUST, type RoadProvider, type RoutingProvider, type Shipment, type Trip } from '@yolla/core';
 import type { Blobs } from './blobs.ts';
 import { createEscrow } from './escrow.ts';
@@ -137,6 +137,9 @@ export function createContext(deps: Deps) {
     if (!approved(id, role)) throw new HttpError(403, 'Kimlik doğrulaması onaylanmadan bu işlem yapılamaz');
   };
 
+  /** Profil fotoğrafı sürümü: istemci önbelleği için; dosya kimliği dışarı verilmez. */
+  const avatarVersion = (u: User) => (u.avatarId ? createHash('sha256').update(u.avatarId).digest('hex').slice(0, 16) : undefined);
+
   const publicUser = (u: User) => ({
     id: u.id,
     email: u.email,
@@ -149,7 +152,24 @@ export function createContext(deps: Deps) {
     verificationNote: u.identity?.status === 'rejected' ? u.identity.review?.note : undefined,
     licenseExpired: licenseExpired(u),
     ...(u.vehicle ? { vehicle: u.vehicle } : {}),
+    ...(u.avatarId ? { avatar: avatarVersion(u) } : {}),
+    ...(u.driverApplication
+      ? {
+          driverApplication: {
+            status: u.driverApplication.status,
+            submittedAt: u.driverApplication.submittedAt,
+            ...(u.driverApplication.status === 'rejected' ? { note: u.driverApplication.review?.note } : {}),
+          },
+        }
+      : {}),
   });
+
+  /** Teklif geçmişi olan hesabın kimlik belgeleri olası inceleme için silinmez. */
+  const hasOffers = (id: string) =>
+    db.offers.some((o) => {
+      const { trip, shipment } = parties(o);
+      return trip.driverId === id || shipment.senderId === id;
+    });
 
   const parties = (o: Offer) => ({
     trip: db.trips.find((t) => t.id === o.tripId)!,
@@ -213,6 +233,11 @@ export function createContext(deps: Deps) {
     const failed = (e: unknown) => console.error('Bildirim gönderilemedi', e);
     deps.notifier.mail(u.email, title, text).catch(failed);
     if (u.pushTokens?.length) deps.notifier.push(u.pushTokens, title, text).catch(failed);
+  };
+
+  /** Yönetici kuyruğuna düşen iş için uygulama içi haber; aynı kayıt için okunmamış ikinci bildirim yazılmaz. */
+  const notifyAdmins = (title: string, text: string, ref: string) => {
+    for (const u of db.users) if (u.roles.includes('admin')) inApp(u.id, title, text, ref);
   };
 
   const roads = createRoads(deps.road, deps.roadIntervalMs);
@@ -336,6 +361,9 @@ export function createContext(deps: Deps) {
     userById,
     inactive,
     publicUser,
+    avatarVersion,
+    notifyAdmins,
+    hasOffers,
     parties,
     ownShipment,
     ownTrip,

@@ -37,7 +37,7 @@ export function socialRoutes(on: Register, ctx: Context) {
     const kind = body.kind;
     if (kind !== 'trips' && kind !== 'shipments') throw new HttpError(400, 'Geçersiz alan: kind');
     const role = kind === 'trips' ? 'sender' : 'driver';
-    if (!u.roles.includes(role)) throw new HttpError(403, 'Yetki yok');
+    if (!u.roles.includes(role)) throw new HttpError(403, role === 'driver' ? 'Önce sürücü başvurusunda bulunmalısınız' : 'Yetki yok');
     ctx.requireApproved(u.id, role);
     if (db.alarms.filter((a) => a.userId === u.id).length >= MAX_ALARMS) {
       throw new HttpError(409, `En fazla ${MAX_ALARMS} güzergâh alarmı olabilir`);

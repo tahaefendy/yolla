@@ -7,7 +7,7 @@ import { feeText, RiskWarning } from '../lib/listing';
 import { formatTL, parseTL, WITHDRAWAL_STATUS, type Limits, type Withdrawal } from '../lib/money';
 import { PathMap } from '../lib/pathmap';
 import { BlobPhoto, PhotoView } from '../lib/photo';
-import { ErrorText, formValues, useAction } from '../lib/ui';
+import { ErrorText, formValues, useAction, statusClass } from '../lib/ui';
 import {
   adminPost,
   OFFER_STATUS,
@@ -116,7 +116,7 @@ export function ShipmentCard({
   const canReopen = s.status === 'cancelled' && Date.parse(s.pickupTo) > Date.now();
   return (
     <li className="card">
-      <p className="status">{SHIPMENT_STATUS[s.status]}</p>
+      <p className={statusClass(s.status)}>{SHIPMENT_STATUS[s.status]}</p>
       <h3>
         {place(s.pickup)} → {place(s.dropoff)}
       </h3>
@@ -199,7 +199,7 @@ export function TripCard({
   const departed = Date.parse(t.departAt) <= Date.now();
   return (
     <li className="card">
-      <p className="status">{TRIP_STATUS[t.status]}</p>
+      <p className={statusClass(t.status)}>{TRIP_STATUS[t.status]}</p>
       <h3>{[t.origin, ...t.stops, t.destination].map(place).join(' → ')}</h3>
       <dl className="facts">
         <dt>Sürücü</dt>
@@ -235,8 +235,8 @@ export function TripCard({
 export function OfferCard({ offer: o, token, me, reload, openUser }: ActionProps & { offer: OfferView }) {
   return (
     <li className="card">
-      <p className="status">
-        {o.status === 'pending' ? (o.initiator === 'driver' ? 'Gönderici yanıtı bekleniyor' : 'Sürücü yanıtı bekleniyor') : OFFER_STATUS[o.status]}
+      <p className={statusClass(o.status)}>
+        {o.status === 'pending' ? (o.driverAcceptedAt ? 'Gönderici ödemesi bekleniyor' : o.initiator === 'driver' ? 'Gönderici yanıtı bekleniyor' : 'Sürücü yanıtı bekleniyor') : OFFER_STATUS[o.status]}
       </p>
       <h3>
         {place(o.shipment.pickup)} → {place(o.shipment.dropoff)}
@@ -295,7 +295,7 @@ export function WithdrawalCard({
   const decide = (approve: boolean) => (note: string) => adminPost(token, `withdrawals/${w.id}/decision`, { approve, note }, reload);
   return (
     <li className="card">
-      <p className="status">{WITHDRAWAL_STATUS[w.status]}</p>
+      <p className={statusClass(w.status)}>{WITHDRAWAL_STATUS[w.status]}</p>
       <h3>{formatTL(w.amount)}</h3>
       <dl className="facts">
         {w.userName && (

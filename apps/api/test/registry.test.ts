@@ -178,7 +178,7 @@ test('reddedilen ve silinen hesap kimliği bırakır; askıdaki hesap bırakmaz'
   assert.equal((await register(api, 'yeni1@gmail.com', ['sender'], identityInput('red', ['sender']))).status, 200);
 
   const deleted = await signUp(api, 'silinen', ['sender']);
-  assert.equal((await api.call('POST', '/api/account/delete', { password }, deleted.token)).status, 200);
+  assert.equal((await api.erase(deleted.token, password)).status, 200);
   assert.equal((await register(api, 'yeni2@gmail.com', ['sender'], identityInput('silinen', ['sender']))).status, 200);
 
   const suspended = await signUp(api, 'askida', ['sender']);

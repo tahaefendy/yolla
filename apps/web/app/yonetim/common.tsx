@@ -40,6 +40,8 @@ export interface OfferView {
   deliveredAt?: string;
   /** Teklifi gönderen taraf. */
   initiator: 'driver' | 'sender';
+  /** Sürücü kabul etti, gönderici ödemesi bekleniyor. */
+  driverAcceptedAt?: string;
   match: { score: number; detourKm: number; pickupAt: string; onRoute?: boolean };
   driverId: string;
   driverName?: string;
@@ -90,6 +92,7 @@ export interface Overview {
   trips: Record<string, number>;
   offers: Record<string, number>;
   complaintsOpen: number;
+  deletionsPending: number;
   ratings: number;
   carrying: number;
   sharingLocation: number;
@@ -110,7 +113,23 @@ export interface Overview {
   recent: AuditRow[];
 }
 
+export interface Deletion {
+  id: string;
+  userId: string;
+  userName?: string;
+  email: string;
+  status: 'pending' | 'withdrawn' | 'approved' | 'rejected';
+  reason?: string;
+  createdAt: string;
+  dueAt: string;
+  closedAt?: string;
+  review?: { at: string; note: string };
+  reviewerName?: string;
+  blockers: string[];
+}
+
 export interface AdminData {
+  deletions: Deletion[];
   overview: Overview;
   users: AdminUser[];
   listings: { trips: Trip[]; shipments: Shipment[] };
@@ -197,6 +216,17 @@ export const ACTION: Record<string, string> = {
   'shipment.photo': 'Fotoğraf eklendi',
   'password.reset': 'Parola sıfırlandı',
   'account.delete': 'Hesap silindi',
+  'account.deletion.request': 'Hesap silme talebi',
+  'account.deletion.withdraw': 'Silme talebi geri çekildi',
+  'admin.account.deletion.approve': 'Silme talebi onaylandı',
+  'admin.account.deletion.reject': 'Silme talebi reddedildi',
+  'avatar.update': 'Profil fotoğrafı yüklendi',
+  'avatar.remove': 'Profil fotoğrafı kaldırıldı',
+  'driver.apply': 'Sürücü başvurusu gönderildi',
+  'admin.driver.approve': 'Sürücü başvurusu onaylandı',
+  'admin.driver.reject': 'Sürücü başvurusu reddedildi',
+  'offer.driver_accept': 'Sürücü kabul etti (ödeme bekliyor)',
+  'offer.cancelled': 'Teklif kapatıldı',
   'identity.submit': 'Kimlik başvurusu gönderildi',
   'payment.start': 'Bakiye yükleme başlatıldı',
   'payment.succeeded': 'Bakiye yüklendi',

@@ -8,12 +8,20 @@ interface Block {
   name: string;
 }
 
-export default function AccountScreen({ session, onLogout, onDeleted }: { session: Session; onLogout: () => void; onDeleted: () => void }) {
+interface Deletion {
+  status: 'pending' | 'withdrawn' | 'approved' | 'rejected';
+  dueAt: string;
+  review?: { note: string };
+}
+
+export default function AccountScreen({ session, onLogout }: { session: Session; onLogout: () => void }) {
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [password, setPassword] = useState('');
+  const [deletion, setDeletion] = useState<Deletion | null>(null);
   const { busy, error, run } = useAction();
   const [notices, setNotices] = useState<Notice[]>([]);
   const load = async () => {
+    setDeletion((await api<{ request: Deletion | null }>('/account/deletion', undefined, session.token)).request);
     setBlocks(await api<Block[]>('/blocks', undefined, session.token));
     setNotices((await api<{ items: Notice[] }>('/notifications', undefined, session.token)).items);
   };
@@ -68,21 +76,42 @@ export default function AccountScreen({ session, onLogout, onDeleted }: { sessio
       <Card>
         <T title>Hesabımı sil</T>
         <T>
-          Kişisel verileriniz ve gönderi fotoğraflarınız silinir; açık ilan ve teklifleriniz kapanır. Teslimat kanıt fotoğrafları
-          kayıtta kalır. Süren bir taşımanız veya bloke taşıma ücretiniz varken hesap silinemez.
+          Talebiniz en geç 7 gün içinde yönetici tarafından sonuçlandırılır. Bakiyeniz, bloke ücretiniz, açık çekiminiz veya süren
+          bir taşımanız varken onaylanamaz.
         </T>
-        <Input label="Parolanız" value={password} onChangeText={setPassword} secureTextEntry />
-        <Confirm
-          label="Hesabımı sil"
-          effect="Bu işlem geri alınamaz."
-          disabled={busy || !password}
-          onConfirm={() =>
-            run(async () => {
-              await api('/account/delete', { password }, session.token);
-              onDeleted();
-            })
-          }
-        />
+        {deletion?.status === 'pending' ? (
+          <>
+            <T muted>Silme talebiniz bekliyor. Son gün: {when(deletion.dueAt)}</T>
+            <Button
+              secondary
+              label="Talebi geri çek"
+              disabled={busy}
+              onPress={() =>
+                run(async () => {
+                  await api('/account/deletion/withdraw', {}, session.token);
+                  await load();
+                })
+              }
+            />
+          </>
+        ) : (
+          <>
+            {deletion?.status === 'rejected' ? <T muted>Önceki talebiniz reddedildi: {deletion.review?.note}</T> : null}
+            <Input label="Parolanız" value={password} onChangeText={setPassword} secureTextEntry />
+            <Confirm
+              label="Silme talebi gönder"
+              effect="Onaylanırsa geri alınamaz."
+              disabled={busy || !password}
+              onConfirm={() =>
+                run(async () => {
+                  await api('/account/deletion', { password }, session.token);
+                  setPassword('');
+                  await load();
+                })
+              }
+            />
+          </>
+        )}
       </Card>
       {error ? <T error>{error}</T> : null}
     </View>

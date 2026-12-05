@@ -11,7 +11,7 @@ import { Choice } from '../lib/choice';
 import { useConsents } from '../lib/consent';
 import { DatePicker } from '../lib/datepicker';
 import { DELIVERY, SIZES, SLOTS, clearDraft, localDate, startedDraft, type Draft } from '../lib/draft';
-import { Confirm, ErrorText, Field, formValues, isoFromLocal, useAction } from '../lib/ui';
+import { Confirm, ErrorText, Field, formValues, isoFromLocal, useAction, statusClass } from '../lib/ui';
 import MatchRow, { ratingText, shortWhen, spanWhen } from './MatchRow';
 import OfferCard from './OfferCard';
 import { Alarms, MyTrust } from './Profile';
@@ -263,7 +263,7 @@ export default function SenderSection({ token, shipments, offers, realShipments,
           {shipments.length === 0 && <p className="empty">Henüz gönderi yok. Yukarıdaki adımları tamamlayınca burada görünür.</p>}
           <ul className="list">
             {shipments.map((s) => (
-              <ShipmentCard key={s.id} shipment={s} token={token} offers={mine} reload={reload} />
+              <ShipmentCard key={s.id} shipment={s} token={token} offers={mine} escrow={escrow} balance={balance} reload={reload} />
             ))}
           </ul>
         </section>
@@ -275,7 +275,7 @@ export default function SenderSection({ token, shipments, offers, realShipments,
           {mine.length === 0 && <p className="empty">Sürücüye teklif gönderdiğinizde veya bir sürücü gönderinizi taşımayı teklif ettiğinde burada görünür.</p>}
           <ul className="list">
             {mine.map((o) => (
-              <OfferCard key={o.id} offer={o} token={token} realShipments={realShipments} reload={reload} />
+              <OfferCard key={o.id} offer={o} token={token} realShipments={realShipments} escrow={escrow} balance={balance} reload={reload} />
             ))}
           </ul>
         </section>
@@ -333,12 +333,12 @@ function QuoteBox({ token, values, escrow, balance }: { token: string; values: V
           </p>
           <p className="muted">
             {escrow
-              ? 'Sürücü kabul edince bakiyenizden bloke edilir, teslim onayında sürücüye geçer. İptalde kesinti yoktur. Platform komisyonu yok.'
+              ? 'Teklif göndermek için bakiyeniz bu tutarı karşılamalı. Eşleşmeyi ödeyip onaylayınca bloke edilir, teslim onayında sürücüye geçer. İptalde kesinti yoktur. Platform komisyonu yok.'
               : 'Bu kurulumda ödeme sağlayıcısı bağlı olmadığı için ücret yalnızca bilgi amaçlıdır.'}
           </p>
           {escrow && balance !== undefined && balance < current.fee!.amount && (
             <p className="notice">
-              Bakiyeniz ({formatTL(balance)}) yetersiz: sürücü teklifi kabul edemez. <Link href="/panel/bakiye">Bakiye yükle</Link>
+              Bakiyeniz ({formatTL(balance)}) yetersiz: gönderiyi kaydedebilirsiniz ama teklif gönderemezsiniz. <Link href="/panel/bakiye">Bakiye yükle</Link>
             </p>
           )}
         </>
@@ -347,7 +347,16 @@ function QuoteBox({ token, values, escrow, balance }: { token: string; values: V
   );
 }
 
-function ShipmentCard({ shipment: s, token, offers, reload }: Pick<Props, 'token' | 'offers' | 'reload'> & { shipment: Shipment }) {
+function ShipmentCard({
+  shipment: s,
+  token,
+  offers,
+  escrow,
+  balance,
+  reload,
+}: Pick<Props, 'token' | 'offers' | 'escrow' | 'balance' | 'reload'> & { shipment: Shipment }) {
+  // Sunucu da aynı kuralla reddeder; burada sebebi ve çözümü gösterilir.
+  const short = Boolean(escrow && s.fee && balance !== undefined && balance < s.fee.amount);
   const { busy, error, run } = useAction();
   const [matches, setMatches] = useState<RankedMatch[] | null>(null);
   const offered = new Set(offers.filter((o) => o.shipmentId === s.id).map((o) => o.tripId));
@@ -362,7 +371,7 @@ function ShipmentCard({ shipment: s, token, offers, reload }: Pick<Props, 'token
 
   return (
     <li className="card">
-      <p className="status">{STATUS[s.status]}</p>
+      <p className={statusClass(s.status)}>{STATUS[s.status]}</p>
       <h3>
         {place(s.pickup)} → {place(s.dropoff)}
       </h3>
@@ -405,6 +414,12 @@ function ShipmentCard({ shipment: s, token, offers, reload }: Pick<Props, 'token
       {s.status === 'open' && matches && (
         <div className="m-list" aria-live="polite">
           <p className="m-count">{matches.length ? `${matches.length} uygun sürücü` : 'Şu an bu güzergâhta uygun sürücü yok.'}</p>
+          {short && matches.length > 0 && (
+            <p className="notice">
+              Teklif gönderemezsiniz: taşıma ücreti {formatTL(s.fee!.amount)}, kullanılabilir bakiyeniz {formatTL(balance!)}.{' '}
+              <Link href="/panel/bakiye">Bakiye yükle</Link>
+            </p>
+          )}
           <ul>
             {matches.map((m, i) => (
               <MatchRow
@@ -421,6 +436,7 @@ function ShipmentCard({ shipment: s, token, offers, reload }: Pick<Props, 'token
                 action="Teklif gönder"
                 done={offered.has(m.tripId)}
                 busy={busy}
+                blocked={short}
                 onAction={() => offer(m.tripId)}
               />
             ))}

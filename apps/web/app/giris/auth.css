@@ -34,3 +34,21 @@
   .auth { padding-top: 16px; }
   .auth-card { padding: 20px; }
 }
+
+/* Bölünmüş düzen: solda form, sağda Yolla'yı anlatan görsel panel (ana sayfadaki dünya) */
+.auth-split { display: grid; gap: 32px; align-items: start; max-width: 1100px; margin: 0 auto; }
+.auth-split .auth-box { margin: 0 auto; }
+@media (min-width: 960px) {
+  .auth-split { grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: 64px; align-items: stretch; }
+  .auth-split .auth-box { margin: 0; align-content: start; }
+}
+.auth-visual { position: relative; overflow: hidden; isolation: isolate; display: none; border-radius: 20px; background: #09090b; color: #fafafa; min-height: 560px; }
+@media (min-width: 960px) { .auth-visual { display: grid; } }
+.auth-visual::before { content: ''; position: absolute; inset: 0; z-index: -1; background-image: linear-gradient(to right, rgb(255 255 255 / 0.06) 1px, transparent 1px), linear-gradient(to bottom, rgb(255 255 255 / 0.06) 1px, transparent 1px); background-size: 40px 40px; -webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 30%, #000 20%, transparent 80%); mask-image: radial-gradient(ellipse 70% 60% at 50% 30%, #000 20%, transparent 80%); }
+.auth-globe { position: absolute; left: 50%; top: -6%; width: 86%; transform: translateX(-50%); opacity: 0.9; z-index: 0; }
+.auth-globe .globe { filter: invert(1) hue-rotate(180deg); }
+.auth-visual-copy { position: relative; z-index: 1; align-self: end; display: grid; gap: 16px; padding: 96px 32px 32px; background: linear-gradient(to top, #09090b 55%, rgb(9 9 11 / 0)); }
+.auth-quote { margin: 0; font-size: 1.5rem; font-weight: 600; letter-spacing: -0.03em; line-height: 1.2; max-width: 22ch; }
+.auth-visual ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; color: #a1a1aa; font-size: 0.875rem; }
+.auth-visual li { position: relative; padding-left: 24px; }
+.auth-visual li::before { content: '✓'; position: absolute; left: 0; color: #4ade80; font-weight: 700; }

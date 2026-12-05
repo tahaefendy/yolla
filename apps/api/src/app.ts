@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { Binary, createContext, type Body, type Deps, type Handler, type Register, type RouteOptions } from './context.ts';
+import { accountRoutes } from './routes/account.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { adminFinanceRoutes } from './routes/admin-finance.ts';
 import { authRoutes } from './routes/auth.ts';
@@ -25,6 +26,7 @@ interface Route extends RouteOptions {
 }
 
 const DEFAULT_BODY = 32_768;
+const NOT_DRIVER = 'Önce sürücü başvurusunda bulunmalısınız';
 const REPEAT_WINDOWS = { successMs: 1_000, failureMs: 300 };
 const REPEATED = 'Aynı istek zaten işleniyor veya az önce işlendi. Birkaç saniye içinde sonucu kontrol edin.';
 
@@ -53,6 +55,7 @@ export function createApp(deps: Deps): Server {
   suggestionRoutes(on, ctx);
   socialRoutes(on, ctx);
   trackingRoutes(on, ctx);
+  accountRoutes(on, ctx);
 
   const sessionUser = (token: string | null) => {
     if (!token) return null;
@@ -95,7 +98,7 @@ export function createApp(deps: Deps): Server {
       });
       if (!route) throw new HttpError(404, 'Bulunamadı');
       const logout = path === '/api/auth/logout';
-      const limited = (path.startsWith('/api/auth/') && !logout) || path === '/api/account/delete';
+      const limited = (path.startsWith('/api/auth/') && !logout) || path === '/api/account/deletion';
       if (limited && !authLimit(ip)) {
         throw new HttpError(429, 'Çok fazla deneme, daha sonra tekrar deneyin');
       }
@@ -104,7 +107,9 @@ export function createApp(deps: Deps): Server {
         const user = sessionUser(token);
         if (route.auth !== 'none') {
           if (!user) throw new HttpError(401, 'Oturum gerekli');
-          if (route.auth !== 'user' && !user.roles.includes(route.auth)) throw new HttpError(403, 'Yetki yok');
+          if (route.auth !== 'user' && !user.roles.includes(route.auth)) {
+            throw new HttpError(403, route.auth === 'driver' ? NOT_DRIVER : 'Yetki yok');
+          }
         }
         return user;
       };

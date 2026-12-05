@@ -16,6 +16,10 @@ export interface User {
   verificationNote?: string;
   licenseExpired: boolean;
   vehicle?: Vehicle;
+  /** Profil fotoğrafı sürümü; fotoğraf yoksa yok. */
+  avatar?: string;
+  /** Gönderici hesabının bekleyen veya reddedilen sürücü başvurusu. */
+  driverApplication?: { status: 'pending' | 'rejected' | 'approved'; submittedAt: string; note?: string };
 }
 
 export interface Session {
@@ -82,9 +86,11 @@ export interface Offer {
   side: 'driver' | 'sender';
   /** Teklifi gönderen taraf; kabul veya ret karşı taraftadır. */
   initiator: 'driver' | 'sender';
+  /** Sürücü gönderici teklifini kabul etti; gönderici ödeyip onaylayınca kesinleşir. */
+  driverAcceptedAt?: string;
   trip: TripSummary;
   shipment: Pick<Shipment, 'pickup' | 'dropoff' | 'weightKg' | 'volumeLiters' | 'description' | 'fee'> & { hasPhoto: boolean };
-  counterpart: { id: string; name: string; trust: Trust; vehicle?: VehicleType; email?: string; phone?: string };
+  counterpart: { id: string; name: string; trust: Trust; vehicle?: VehicleType; email?: string; phone?: string; avatar?: string };
   deliveryCode?: string;
   escrow?: Escrow;
   proofs: { pickup: boolean; delivery: boolean };
@@ -135,6 +141,14 @@ export function readSession(): Session | null {
 export function writeSession(s: Session | null) {
   if (s) sessionStorage.setItem(KEY, JSON.stringify(s));
   else sessionStorage.removeItem(KEY);
+  // Üst çubuk (ad, profil fotoğrafı) aynı sayfada da güncellensin.
+  window.dispatchEvent(new Event('yolla:session'));
+}
+
+/** Sunucudan gelen güncel kullanıcıyı oturuma yazar; değişiklik yoksa dokunmaz. */
+export function refreshSessionUser(user: User) {
+  const s = readSession();
+  if (s && s.user.id === user.id && JSON.stringify(s.user) !== JSON.stringify(user)) writeSession({ ...s, user });
 }
 
 const REASONS: Record<string, string> = {

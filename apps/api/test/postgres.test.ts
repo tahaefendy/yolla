@@ -80,7 +80,7 @@ test('akış PostgreSQL’e yazılır ve yeniden açılışta aynen okunur', asy
   // Silmeler de yazılır. Bakiyesi olan hesap silinemez; önce sıfırlanır.
   const senderId = store.data.users.find((u) => u.email === 'gonderici@gmail.com')!.id;
   await f.call('POST', `/api/admin/users/${senderId}/balance`, { amount: -afterTopup, note: 'iade edildi' }, admin);
-  const removed = await f.call('POST', '/api/account/delete', { password: 'deneme-parolasi-123' }, f.sender);
+  const removed = await f.erase(f.sender);
   assert.equal(removed.status, 200, JSON.stringify(removed.body));
   const after = await createPostgresStore(sql);
   assert.equal(after.data.sessions.length, store.data.sessions.length);

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { TRUST } from '../../../../packages/core/src/trust.ts';
 import { api, place, type Offer } from '../lib/api';
+import { Avatar } from '../lib/avatar';
 import { RiskWarning, vehicleLabel } from '../lib/listing';
 import { formatTL } from '../lib/money';
 import { PathMap } from '../lib/pathmap';
@@ -31,10 +32,14 @@ interface Props {
   offer: Offer;
   token: string;
   realShipments?: boolean;
+  /** Kesinleşirken ücret göndericinin bakiyesinden ayrılıyor mu. */
+  escrow: boolean;
+  /** Göndericinin kullanılabilir bakiyesi, kuruş. */
+  balance?: number;
   reload: () => Promise<void>;
 }
 
-export default function OfferCard({ offer, token, realShipments, reload }: Props) {
+export default function OfferCard({ offer, token, realShipments, escrow, balance, reload }: Props) {
   const { busy, error, run } = useAction();
   const [note, setNote] = useState('');
   const base = `/offers/${offer.id}`;
@@ -65,8 +70,19 @@ export default function OfferCard({ offer, token, realShipments, reload }: Props
     });
   }
 
-  const status = offer.status === 'pending' && offer.initiator === 'driver' ? 'Gönderici yanıtı bekleniyor' : STATUS[offer.status];
-  const tone = offer.status === 'pending' ? 'wait' : offer.status === 'accepted' || offer.status === 'delivered' ? '' : 'off';
+  const pending = offer.status === 'pending';
+  // Sürücü kabul etti, gönderici henüz ödemedi.
+  const waiting = pending && Boolean(offer.driverAcceptedAt);
+  const departed = Date.parse(offer.trip.departAt) <= Date.now();
+  const myTurn = pending && (waiting ? true : !sentByMe);
+  const status = waiting
+    ? driver
+      ? 'Gönderici ödemesi bekleniyor'
+      : 'Sürücü kabul etti: ödemeniz bekleniyor'
+    : pending && offer.initiator === 'driver'
+      ? 'Gönderici yanıtı bekleniyor'
+      : STATUS[offer.status];
+  const tone = offer.status === 'pending' ? 'wait' : offer.status === 'accepted' || offer.status === 'delivered' ? '' : 'bad';
   const amount = offer.escrow?.amount ?? offer.shipment.fee?.amount;
   const person = offer.counterpart;
   const verified = person.trust.badges.includes('Kimliği onaylı');
@@ -86,9 +102,7 @@ export default function OfferCard({ offer, token, realShipments, reload }: Props
       </p>
 
       <div className="offer-person">
-        <span className="m-avatar" aria-hidden="true">
-          {person.name.trim()[0]?.toLocaleUpperCase('tr-TR') ?? '?'}
-        </span>
+        <Avatar userId={person.id} version={person.avatar} token={token} fallback={person.name.trim()[0]?.toLocaleUpperCase('tr-TR') ?? '?'} className="m-avatar" />
         <div className="m-body">
           <p className="m-title">
             <strong>{person.name}</strong>
@@ -108,19 +122,27 @@ export default function OfferCard({ offer, token, realShipments, reload }: Props
         <span className="offer-who">{sentByMe ? 'Siz gönderdiniz' : 'Size gelen teklif'}</span>
       </div>
 
-      {offer.escrow ? (
+      {offer.escrow && (
         <p className="offer-note">
           Ücret {ESCROW[offer.escrow.status]}.{offer.escrow.note && ` Yönetici notu: ${offer.escrow.note}`}
         </p>
-      ) : (
-        !driver &&
-        offer.status === 'pending' &&
-        offer.shipment.fee && (
-          <p className="offer-note">
-            Kabul edilince ücret bakiyenizden bloke edilir. <Link href="/panel/bakiye">Bakiyem</Link>
-          </p>
-        )
       )}
+      {escrow && pending && offer.shipment.fee && (
+        <p className="offer-note">
+          {driver
+            ? waiting
+              ? 'Kabulünüz alındı. Gönderici ödeyip onaylayınca taşıma kesinleşir; o zamana kadar başka bilgi paylaşılmaz.'
+              : sentByMe
+                ? 'Gönderici ödeyip kabul edince taşıma kesinleşir.'
+                : 'Kabulünüzden sonra gönderici ödeyip onaylayınca taşıma kesinleşir.'
+            : waiting
+              ? 'Taşıma henüz kesinleşmedi: ödeyip onaylayın veya vazgeçin.'
+              : sentByMe
+                ? 'Sürücü kabul ederse ödeyip onaylamanız istenir.'
+                : 'Kabul etmek için ücret bakiyenizden bloke edilir.'}
+        </p>
+      )}
+      {pending && departed && <p className="offer-note">Yolculuğun çıkış zamanı geçti; teklif artık kesinleşemez.</p>}
       {driver && sentByMe && offer.status === 'pending' && <p className="offer-note">Tam adres ve fotoğraf, gönderici kabul edince görünür.</p>}
       {driver && (offer.status === 'pending' || offer.status === 'accepted') && (
         <RiskWarning text={offer.shipment.description} audience="driver" />
@@ -136,18 +158,36 @@ export default function OfferCard({ offer, token, realShipments, reload }: Props
       )}
       {showMap && <PathMap key={JSON.stringify(route)} path={route} />}
 
-      <div className="actions">
-        {!sentByMe && offer.status === 'pending' && (
-          <>
-            <button disabled={busy} onClick={() => act('decision', { accept: true })}>
-              Kabul et
-            </button>
-            <button className="secondary" disabled={busy} onClick={() => act('decision', { accept: false })}>
-              Reddet
-            </button>
-          </>
-        )}
-      </div>
+      {myTurn &&
+        (driver ? (
+          <div className="actions">
+            {waiting ? (
+              <button className="secondary" disabled={busy} onClick={() => act('decision', { accept: false })}>
+                Kabulü geri çek
+              </button>
+            ) : (
+              <>
+                {!departed && (
+                  <button disabled={busy} onClick={() => act('decision', { accept: true })}>
+                    Kabul et
+                  </button>
+                )}
+                <button className="secondary" disabled={busy} onClick={() => act('decision', { accept: false })}>
+                  Reddet
+                </button>
+              </>
+            )}
+          </div>
+        ) : (
+          <SenderDecision
+            fee={escrow ? offer.shipment.fee?.amount : undefined}
+            balance={balance}
+            waiting={waiting}
+            departed={departed}
+            busy={busy}
+            decide={(accept) => act('decision', { accept }, accept && escrow ? 'Ödeme alındı: ücret bloke edildi.' : '')}
+          />
+        ))}
       {driver && offer.status === 'accepted' && !offer.pickedUpAt && (
         <Confirm
           label="Paketi görüp reddet"
@@ -192,5 +232,69 @@ export default function OfferCard({ offer, token, realShipments, reload }: Props
       {note && <p role="status">{note}</p>}
       <ErrorText message={error} />
     </li>
+  );
+}
+
+/** Göndericinin kararı. Ücretli kabul, tutarı gösteren ikinci bir onay ister. */
+function SenderDecision({
+  fee,
+  balance,
+  waiting,
+  departed,
+  busy,
+  decide,
+}: {
+  fee?: number;
+  balance?: number;
+  waiting: boolean;
+  departed: boolean;
+  busy: boolean;
+  decide: (accept: boolean) => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const short = fee !== undefined && balance !== undefined && balance < fee;
+  const label = fee === undefined ? 'Kabul et' : waiting ? 'Öde ve onayla' : 'Öde ve kabul et';
+  return (
+    <>
+      {short && !departed && (
+        <p className="notice" role="status">
+          Bakiyeniz yetersiz: ücret {formatTL(fee!)}, kullanılabilir bakiyeniz {formatTL(balance!)}. Ödeme yapılmadan teklif
+          kesinleşmez. <Link href="/panel/bakiye">Bakiye yükle</Link>
+        </p>
+      )}
+      <div className="actions">
+        {asking && !short && !departed ? (
+          <>
+            <span role="status">
+              <strong>{formatTL(fee!)}</strong> bakiyenizden bloke edilecek ve teklif kesinleşecek. Onaylıyor musunuz?
+            </span>
+            <button
+              disabled={busy}
+              onClick={() => {
+                setAsking(false);
+                decide(true);
+              }}
+            >
+              Evet, {formatTL(fee!)} öde
+            </button>
+            <button type="button" className="secondary" disabled={busy} onClick={() => setAsking(false)}>
+              Geri dön
+            </button>
+          </>
+        ) : (
+          <>
+            {!departed && (
+              <button disabled={busy || short} onClick={() => (fee === undefined ? decide(true) : setAsking(true))}>
+                {label}
+                {fee !== undefined && ` (${formatTL(fee)})`}
+              </button>
+            )}
+            <button className="secondary" disabled={busy} onClick={() => decide(false)}>
+              {waiting ? 'Vazgeç' : 'Reddet'}
+            </button>
+          </>
+        )}
+      </div>
+    </>
   );
 }

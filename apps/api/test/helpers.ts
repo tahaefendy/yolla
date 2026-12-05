@@ -99,7 +99,19 @@ export async function start(
     return (await call('POST', '/api/auth/login', { email, password })).body.token as string;
   };
 
-  return { call, account, sent, base, blobs, store };
+  /** Hesap silme: kullanıcı talep açar (bekleyen talep varsa o kullanılır), yönetici onaylar. */
+  const erase = async (token: string, password = 'deneme-parolasi-123') => {
+    const requested = await call('POST', '/api/account/deletion', { password }, token);
+    if (requested.status !== 200 && !/zaten var/.test(requested.body.error)) return requested;
+    const userId = (await call('GET', '/api/me', undefined, token)).body.id;
+    const admin = store.data.users.some((u) => u.email === 'yonetici@gmail.com')
+      ? (await call('POST', '/api/auth/login', { email: 'yonetici@gmail.com', password: 'deneme-parolasi-123' })).body.token
+      : await account('yonetici', ['sender']);
+    const request = store.data.deletions.find((r) => r.userId === userId && r.status === 'pending')!;
+    return call('POST', `/api/admin/deletions/${request.id}/decision`, { approve: true, note: 'deneme onayı' }, admin);
+  };
+
+  return { call, account, erase, sent, base, blobs, store };
 }
 
 export const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
@@ -118,6 +130,18 @@ export function drain(store: Store, email: string) {
   const userId = store.data.users.find((u) => u.email === email)!.id;
   const total = store.data.ledger.reduce((sum, e) => (e.userId === userId ? sum + e.amount : sum), 0);
   if (total) fund(store, email, -total);
+}
+
+type Call = Awaited<ReturnType<typeof start>>['call'];
+
+/** Gönderici teklifini kesinleştirir: sürücü kabul eder, gönderici ödeyip onaylar. Sürücünün gördüğü teklif döner. */
+export async function confirm(call: Call, offerId: string, driver: string, sender: string) {
+  const first = await call('POST', `/api/offers/${offerId}/decision`, { accept: true }, driver);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  const paid = await call('POST', `/api/offers/${offerId}/decision`, { accept: true }, sender);
+  assert.equal(paid.status, 200, JSON.stringify(paid.body));
+  const mine = await call('GET', '/api/offers', undefined, driver);
+  return { status: 200, body: mine.body.find((o: any) => o.id === offerId) };
 }
 
 export async function offerFlow(t: TestContext, realShipments: boolean, store?: Store) {
@@ -160,7 +184,7 @@ export async function offerFlow(t: TestContext, realShipments: boolean, store?: 
   const offer = await api.call('POST', `/api/shipments/${shipment.body.id}/offers`, { tripId: trip.body.id }, sender);
   assert.equal(offer.body.status, 'pending');
   assert.equal(offer.body.counterpart.phone, undefined);
-  const accepted = await api.call('POST', `/api/offers/${offer.body.id}/decision`, { accept: true }, driver);
+  const accepted = await confirm(api.call, offer.body.id, driver, sender);
   assert.equal(accepted.body.status, 'accepted');
   return {
     ...api,

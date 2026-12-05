@@ -63,6 +63,8 @@ db.shipments = db.shipments.filter((s) => !oldShipments.has(s.id));
 db.users = db.users.filter((u) => !old.has(u.id));
 db.sessions = db.sessions.filter((s) => !old.has(s.userId));
 db.notifications = db.notifications.filter((n) => !old.has(n.userId));
+db.ledger = db.ledger.filter((e) => !old.has(e.userId));
+db.deletions = db.deletions.filter((r) => !old.has(r.userId));
 
 if (process.argv.includes('--sil')) {
   await store.save();
@@ -101,6 +103,10 @@ function addUser(role: 'driver' | 'sender', n: number, province: string) {
 
 const places = PROVINCE_ROWS.map(([label, lat, lon]) => ({ label, lat, lon }));
 const users = places.map((p, i) => ({ driver: addUser('driver', i, p.label), sender: addUser('sender', i, p.label) }));
+// Gönderici teklif gönderebilmek ve ödeyip onaylayabilmek için bakiye ister (deneme parası).
+for (const u of users) {
+  db.ledger.push({ id: randomUUID(), userId: u.sender, amount: 500_000, kind: 'adjustment', ref: randomUUID(), note: 'Toplu test verisi', at: new Date().toISOString() });
+}
 
 const app = createApp({
   store,
